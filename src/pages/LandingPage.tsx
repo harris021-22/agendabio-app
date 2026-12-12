@@ -1,46 +1,13 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Calendar, Check, Palette, Shield, Sparkles } from 'lucide-react';
+import { ArrowRight, Calendar, Palette, Shield, Sparkles } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { BrandColorPicker } from '../components/BrandColorPicker';
 import { NICHO_CONFIGS, normalizeNicho } from '../lib/demoPresets';
 import { parseHexParam } from '../lib/tenant';
 import { getContrastForeground } from '../lib/theme';
 import type { StudioCores, StudioNicho } from '../types/domain';
 
 const NICHOS: StudioNicho[] = ['cilios', 'unhas', 'barbearia', 'estetica'];
-
-interface PalettePreset {
-  id: string;
-  nome: string;
-  cores: StudioCores;
-}
-
-const PALETTE_PRESETS: PalettePreset[] = [
-  {
-    id: 'areia-cacau',
-    nome: 'Areia & Cacau',
-    cores: { primaria: '#856552', secundaria: '#F4ECE6', fundo: '#F9F4F0' },
-  },
-  {
-    id: 'rose-editorial',
-    nome: 'Rosé Editorial',
-    cores: { primaria: '#8C3B4A', secundaria: '#F4EAEB', fundo: '#FCF8F8' },
-  },
-  {
-    id: 'verde-botanico',
-    nome: 'Verde Botânico',
-    cores: { primaria: '#1F3B2E', secundaria: '#E9EFEA', fundo: '#F6F7F4' },
-  },
-  {
-    id: 'azul-mineral',
-    nome: 'Azul Mineral',
-    cores: { primaria: '#28525C', secundaria: '#EBF1F3', fundo: '#F7F9FA' },
-  },
-  {
-    id: 'noir-marfim',
-    nome: 'Noir & Marfim',
-    cores: { primaria: '#1C1917', secundaria: '#EFECE8', fundo: '#FAF9F6' },
-  },
-];
 
 function getInitials(name: string): string {
   const ignore = new Set(['&', 'studio', 'clinica', 'clínica', 'atelier', 'barbearia', 'espaco', 'espaço', 'de', 'da', 'do', 'e']);
@@ -80,11 +47,6 @@ export function LandingPage() {
     setNicho(nextNicho);
     setCores(NICHO_CONFIGS[nextNicho].cores);
     setCustomColorTouched(false);
-  };
-
-  const handleSelectPalette = (palette: PalettePreset) => {
-    setCores(palette.cores);
-    setCustomColorTouched(true);
   };
 
   const baseParams = useMemo(() => {
@@ -198,7 +160,7 @@ export function LandingPage() {
 
             {/* 3. Cores */}
             <div>
-              <div className="flex items-center justify-between">
+              <div className="mb-2.5 flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
                   <Palette className="h-3.5 w-3.5" />
                   3. Cores da sua marca
@@ -217,71 +179,13 @@ export function LandingPage() {
                 )}
               </div>
 
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {PALETTE_PRESETS.map((preset) => {
-                  const selected =
-                    cores.primaria.toLowerCase() === preset.cores.primaria.toLowerCase() &&
-                    cores.fundo.toLowerCase() === preset.cores.fundo.toLowerCase();
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleSelectPalette(preset)}
-                      className={`transition-surface inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium ${
-                        selected
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
-                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
-                      }`}
-                    >
-                      <span
-                        className="h-3 w-3 rounded-full border border-black/15"
-                        style={{ backgroundColor: preset.cores.primaria }}
-                      />
-                      {preset.nome}
-                      {selected && <Check className="h-3 w-3" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-3 grid grid-cols-3 gap-2.5">
-                <label className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center text-xs">
-                  <span className="block font-medium text-zinc-600">Principal</span>
-                  <input
-                    type="color"
-                    value={cores.primaria}
-                    onChange={(e) => {
-                      setCores((prev) => ({ ...prev, primaria: e.target.value }));
-                      setCustomColorTouched(true);
-                    }}
-                    className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0 bg-transparent"
-                  />
-                </label>
-                <label className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center text-xs">
-                  <span className="block font-medium text-zinc-600">Secundária</span>
-                  <input
-                    type="color"
-                    value={cores.secundaria}
-                    onChange={(e) => {
-                      setCores((prev) => ({ ...prev, secundaria: e.target.value }));
-                      setCustomColorTouched(true);
-                    }}
-                    className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0 bg-transparent"
-                  />
-                </label>
-                <label className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center text-xs">
-                  <span className="block font-medium text-zinc-600">Fundo</span>
-                  <input
-                    type="color"
-                    value={cores.fundo}
-                    onChange={(e) => {
-                      setCores((prev) => ({ ...prev, fundo: e.target.value }));
-                      setCustomColorTouched(true);
-                    }}
-                    className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0 bg-transparent"
-                  />
-                </label>
-              </div>
+              <BrandColorPicker
+                cores={cores}
+                onChange={(nextCores) => {
+                  setCores(nextCores);
+                  setCustomColorTouched(true);
+                }}
+              />
             </div>
 
             {/* CTAs principais */}

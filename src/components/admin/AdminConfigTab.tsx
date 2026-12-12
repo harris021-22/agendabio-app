@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
 import { requestFcmToken } from '../../lib/firebase';
+import { BrandColorPicker } from '../BrandColorPicker';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import type { LinkBio, LinkBioTipo, Studio } from '../../types/domain';
 
@@ -209,38 +210,17 @@ export function AdminConfigTab({ studio, isDemo }: AdminConfigTabProps) {
         </div>
 
         <div>
-          <label className="mb-2 block text-xs font-semibold text-zinc-700">
+          <span className="mb-2 block text-xs font-semibold text-zinc-700">
             Identidade visual
-          </label>
-          <div className="grid grid-cols-3 gap-2.5">
-            <label className="rounded-xl border border-zinc-200 p-2.5 text-center text-xs">
-              <span className="block font-medium text-zinc-600">Primária</span>
-              <input
-                type="color"
-                value={primaria}
-                onChange={(e) => setPrimaria(e.target.value)}
-                className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0"
-              />
-            </label>
-            <label className="rounded-xl border border-zinc-200 p-2.5 text-center text-xs">
-              <span className="block font-medium text-zinc-600">Secundária</span>
-              <input
-                type="color"
-                value={secundaria}
-                onChange={(e) => setSecundaria(e.target.value)}
-                className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0"
-              />
-            </label>
-            <label className="rounded-xl border border-zinc-200 p-2.5 text-center text-xs">
-              <span className="block font-medium text-zinc-600">Fundo</span>
-              <input
-                type="color"
-                value={fundo}
-                onChange={(e) => setFundo(e.target.value)}
-                className="mt-1.5 h-8 w-full cursor-pointer rounded-md border-0"
-              />
-            </label>
-          </div>
+          </span>
+          <BrandColorPicker
+            cores={{ primaria, secundaria, fundo }}
+            onChange={(nextCores) => {
+              setPrimaria(nextCores.primaria);
+              setSecundaria(nextCores.secundaria);
+              setFundo(nextCores.fundo);
+            }}
+          />
         </div>
 
         <div className="space-y-2.5 border-t border-zinc-100 pt-3">
