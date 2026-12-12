@@ -1,0 +1,45 @@
+import { Timestamp } from 'firebase-admin/firestore';
+
+export function timeToMinutes(hhmm: string): number {
+  const parts = hhmm.split(':');
+  if (parts.length !== 2) return 0;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+export function minutesToTime(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.floor(totalMinutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function hasTimeOverlap(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number
+): boolean {
+  return aStart < bEnd && aEnd > bStart;
+}
+
+export function getDayOfWeekKeyBrt(dateStr: string): string {
+  const dt = new Date(`${dateStr}T12:00:00-03:00`);
+  return String(dt.getUTCDay());
+}
+
+export function getTodayBrtISO(referenceDate: Date = new Date()): string {
+  const brtMs = referenceDate.getTime() - 3 * 60 * 60 * 1000;
+  const brt = new Date(brtMs);
+  const y = brt.getUTCFullYear();
+  const m = String(brt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(brt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function brtDateTimeToTimestamp(dateStr: string, hhmm: string): Timestamp {
+  const dt = new Date(`${dateStr}T${hhmm}:00-03:00`);
+  return Timestamp.fromDate(dt);
+}

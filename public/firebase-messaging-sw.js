@@ -1,0 +1,54 @@
+/* eslint-disable no-undef */
+importScripts('https://www.gstatic.com/firebasejs/11.4.0/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/11.4.0/firebase-messaging-compat.js');
+
+const params = new URL(self.location.href).searchParams;
+const apiKey = params.get('apiKey');
+const projectId = params.get('projectId');
+const appId = params.get('appId');
+const messagingSenderId = params.get('messagingSenderId');
+
+if (apiKey && projectId && appId && messagingSenderId) {
+  firebase.initializeApp({
+    apiKey,
+    authDomain: params.get('authDomain') || `${projectId}.firebaseapp.com`,
+    projectId,
+    storageBucket: params.get('storageBucket') || `${projectId}.appspot.com`,
+    messagingSenderId,
+    appId,
+  });
+
+  const messaging = firebase.messaging();
+
+  messaging.onBackgroundMessage((payload) => {
+    const title = payload.notification?.title || 'Agenda na Bio';
+    const body = payload.notification?.body || 'Você tem uma atualização na sua agenda.';
+    const targetUrl = payload.data?.url || '/';
+
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: targetUrl },
+    });
+  });
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification?.data?.url || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.includes(targetUrl) && 'focus' in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});

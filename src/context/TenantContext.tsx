@@ -1,0 +1,565 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { buildDemoPreset } from '../lib/demoPresets';
+import { isFirebaseConfigured } from '../lib/firebase';
+import { brtDateTimeToMs, getDayOfWeekKey, hasTimeOverlap, minutesToTime, timeToMinutes } from '../lib/slots';
+import {
+  atualizarServicoFirestore,
+  atualizarStudioFirestore,
+  callBloquearHorarioAdmin,
+  callCancelarAgendamento,
+  callCriarAgendamento,
+  criarServicoFirestore,
+  excluirServicoFirestore,
+  fetchMeusAgendamentos,
+  fetchServicosStudio,
+  marcarAgendamentoConcluido,
+  salvarAdminFcmTokenFirestore,
+  subscribeAgendamentosDia,
+  subscribeDisponibilidadeDia,
+  type BloquearHorarioInput,
+  type CancelarAgendamentoInput,
+  type CriarAgendamentoInput,
+} from '../lib/studioApi';
+import {
+  buildStudioBasePath,
+  fetchStudioByHostname,
+  fetchStudioBySlug,
+  parseTenantLocation,
+} from '../lib/tenant';
+import { applyStudioTheme } from '../lib/theme';
+import type {
+  Agendamento,
+  DisponibilidadeDia,
+  Servico,
+  Studio,
+  TenantResolution,
+} from '../types/domain';
+
+interface TenantContextValue {
+  resolution: TenantResolution;
+  studio: Studio | null;
+  servicos: Servico[];
+  loading: boolean;
+  error: string | null;
+  isDemo: boolean;
+  basePath: string;
+  subscribeDisponibilidade: (
+    dateStr: string,
+    onData: (disp: DisponibilidadeDia) => void
+  ) => () => void;
+  subscribeAgendaDia: (
+    dateStr: string,
+    onData: (agendamentos: Agendamento[]) => void
+  ) => () => void;
+  loadMeusAgendamentos: (clienteUid: string) => Promise<Agendamento[]>;
+  criarAgendamento: (
+    input: Omit<CriarAgendamentoInput, 'studioId'> & { clienteUid?: string | null }
+  ) => Promise<{ agendamentoId: string }>;
+  cancelarAgendamento: (
+    input: Omit<CancelarAgendamentoInput, 'studioId'> & { canceledByAdmin: boolean }
+  ) => Promise<void>;
+  bloquearHorario: (
+    input:
+      | { data: string; acao: 'toggle_dia'; diaBloqueado: boolean; motivoBloqueio?: string }
+      | { data: string; acao: 'adicionar_faixa'; inicio: string; fim: string; motivo?: string }
+      | { data: string; acao: 'remover_faixa'; bloqueioId: string }
+  ) => Promise<void>;
+  concluirAgendamento: (agendamentoId: string) => Promise<void>;
+  criarServico: (payload: Omit<Servico, 'id'>) => Promise<void>;
+  atualizarServico: (servicoId: string, payload: Partial<Omit<Servico, 'id'>>) => Promise<void>;
+  excluirServico: (servicoId: string) => Promise<void>;
+  atualizarStudio: (
+    payload: Partial<Omit<Studio, 'id' | 'ownerId' | 'slug' | 'dominioProprio'>>
+  ) => Promise<void>;
+  salvarAdminFcmToken: (token: string) => Promise<void>;
+}
+
+const TenantContext = createContext<TenantContextValue | null>(null);
+
+export function TenantProvider({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+
+  const resolution = useMemo(
+    () => parseTenantLocation(hostname, location.pathname, location.search),
+    [hostname, location.pathname, location.search]
+  );
+
+  const isDemo = resolution.kind === 'demo';
+  const basePath = useMemo(() => buildStudioBasePath(resolution), [resolution]);
+
+  const [studio, setStudio] = useState<Studio | null>(null);
+  const [servicos, setServicos] = useState<Servico[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Estado em memória exclusivo para o Modo Demonstração (/demo)
+  const [demoDisponibilidade, setDemoDisponibilidade] = useState<
+    Record<string, DisponibilidadeDia>
+  >({});
+  const [demoAgendamentos, setDemoAgendamentos] = useState<Agendamento[]>([]);
+
+  const resolutionKey = useMemo(() => {
+    if (resolution.kind === 'landing') return 'landing';
+    if (resolution.kind === 'custom_domain') return `domain:${resolution.hostname}`;
+    if (resolution.kind === 'slug') return `slug:${resolution.slug}`;
+    return `demo:${resolution.nicho}:${resolution.nome}:${resolution.cores?.primaria || ''}:${resolution.cores?.secundaria || ''}:${resolution.cores?.fundo || ''}`;
+  }, [resolution]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function resolveTenant() {
+      setError(null);
+
+      if (resolution.kind === 'landing') {
+        if (!active) return;
+        setStudio(null);
+        setServicos([]);
+        setLoading(false);
+        return;
+      }
+
+      if (resolution.kind === 'demo') {
+        const preset = buildDemoPreset(resolution.nicho, resolution.nome, resolution.cores);
+        if (!active) return;
+        setStudio(preset.studio);
+        setServicos(preset.servicos);
+        setDemoDisponibilidade(preset.disponibilidadePorDia);
+        setDemoAgendamentos(preset.agendamentos);
+        applyStudioTheme(preset.studio.cores);
+        setLoading(false);
+        return;
+      }
+
+      if (!isFirebaseConfigured) {
+        if (!active) return;
+        setStudio(null);
+        setServicos([]);
+        setError(
+          'Firebase não configurado. Use a rota /demo para testar sem banco de dados ou configure as variáveis VITE_FIREBASE_*.'
+        );
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const found =
+          resolution.kind === 'custom_domain'
+            ? await fetchStudioByHostname(resolution.hostname)
+            : await fetchStudioBySlug(resolution.slug);
+
+        if (!active) return;
+
+        if (!found) {
+          setStudio(null);
+          setServicos([]);
+          setError('Estabelecimento não encontrado.');
+          setLoading(false);
+          return;
+        }
+
+        const loadedServicos = await fetchServicosStudio(found.id);
+        if (!active) return;
+
+        setStudio(found);
+        setServicos(loadedServicos);
+        applyStudioTheme(found.cores);
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Erro ao carregar estabelecimento.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    resolveTenant();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolutionKey]);
+
+  useEffect(() => {
+    if (studio?.cores) {
+      applyStudioTheme(studio.cores);
+    }
+  }, [studio?.cores]);
+
+  const subscribeDisponibilidade = useCallback(
+    (dateStr: string, onData: (disp: DisponibilidadeDia) => void) => {
+      if (!studio) return () => {};
+      if (isDemo) {
+        const disp = demoDisponibilidade[dateStr] || {
+          diaBloqueado: false,
+          bloqueios: [],
+          ocupados: [],
+        };
+        onData(disp);
+        return () => {};
+      }
+      return subscribeDisponibilidadeDia(studio.id, dateStr, onData);
+    },
+    [studio, isDemo, demoDisponibilidade]
+  );
+
+  const subscribeAgendaDia = useCallback(
+    (dateStr: string, onData: (agendamentos: Agendamento[]) => void) => {
+      if (!studio) return () => {};
+      if (isDemo) {
+        const filtered = demoAgendamentos
+          .filter((a) => a.data === dateStr)
+          .sort((a, b) => a.horaInicio.localeCompare(b.horaInicio));
+        onData(filtered);
+        return () => {};
+      }
+      return subscribeAgendamentosDia(studio.id, dateStr, onData);
+    },
+    [studio, isDemo, demoAgendamentos]
+  );
+
+  const loadMeusAgendamentos = useCallback(
+    async (clienteUid: string): Promise<Agendamento[]> => {
+      if (!studio) return [];
+      if (isDemo) {
+        return demoAgendamentos
+          .filter((a) => a.studioId === studio.id && a.clienteUid === clienteUid)
+          .sort((a, b) => b.timestampInicioMs - a.timestampInicioMs);
+      }
+      return fetchMeusAgendamentos(studio.id, clienteUid);
+    },
+    [studio, isDemo, demoAgendamentos]
+  );
+
+  const criarAgendamento = useCallback(
+    async (
+      input: Omit<CriarAgendamentoInput, 'studioId'> & { clienteUid?: string | null }
+    ): Promise<{ agendamentoId: string }> => {
+      if (!studio) throw new Error('Estabelecimento não carregado.');
+
+      if (isDemo) {
+        const selectedServices = servicos.filter((s) => input.servicoIds.includes(s.id));
+        if (selectedServices.length === 0) {
+          throw new Error('Selecione ao menos um serviço.');
+        }
+
+        const duracaoTotal = selectedServices.reduce((acc, s) => acc + s.duracaoMinutos, 0);
+        const valorTotal = selectedServices.reduce((acc, s) => acc + s.preco, 0);
+        const startMin = timeToMinutes(input.horaInicio);
+        const endMin = startMin + duracaoTotal;
+        const horaFim = minutesToTime(endMin);
+
+        const dayKey = getDayOfWeekKey(input.data);
+        const expDia = studio.expediente[dayKey];
+        if (!expDia || !expDia.ativo) {
+          throw new Error('O estúdio não atende nesta data.');
+        }
+        if (startMin < timeToMinutes(expDia.inicio) || endMin > timeToMinutes(expDia.fim)) {
+          throw new Error('Horário fora do expediente.');
+        }
+        if (expDia.almocoInicio && expDia.almocoFim) {
+          if (
+            hasTimeOverlap(
+              startMin,
+              endMin,
+              timeToMinutes(expDia.almocoInicio),
+              timeToMinutes(expDia.almocoFim)
+            )
+          ) {
+            throw new Error('Horário invade o intervalo de almoço.');
+          }
+        }
+
+        const dispAtual = demoDisponibilidade[input.data] || {
+          diaBloqueado: false,
+          bloqueios: [],
+          ocupados: [],
+        };
+
+        if (dispAtual.diaBloqueado) {
+          throw new Error('Este dia está fechado para agendamentos.');
+        }
+
+        const conflito =
+          dispAtual.bloqueios.some((b) =>
+            hasTimeOverlap(startMin, endMin, timeToMinutes(b.inicio), timeToMinutes(b.fim))
+          ) ||
+          dispAtual.ocupados.some((o) =>
+            hasTimeOverlap(startMin, endMin, timeToMinutes(o.inicio), timeToMinutes(o.fim))
+          );
+
+        if (conflito) {
+          throw new Error('Ops, esse horário acabou de ser reservado! Escolha outro abaixo.');
+        }
+
+        const agendamentoId = `demo-ag-${Date.now()}`;
+        const novoAg: Agendamento = {
+          id: agendamentoId,
+          studioId: studio.id,
+          studioNome: studio.nome,
+          clienteUid: input.origem === 'encaixe_admin' ? null : input.clienteUid || 'demo-cliente-uid',
+          clienteNome: input.clienteNome,
+          clienteWhatsapp: input.clienteWhatsapp,
+          servicos: selectedServices.map((s) => ({
+            id: s.id,
+            nome: s.nome,
+            preco: s.preco,
+            duracaoMinutos: s.duracaoMinutos,
+          })),
+          duracaoTotal,
+          valorTotal,
+          data: input.data,
+          horaInicio: input.horaInicio,
+          horaFim,
+          timestampInicioMs: brtDateTimeToMs(input.data, input.horaInicio),
+          status: 'confirmado',
+          origem: input.origem,
+          lembreteDiaEnviado: false,
+          lembrete30minEnviado: false,
+          criadoEmMs: Date.now(),
+        };
+
+        setDemoDisponibilidade((prev) => {
+          const cur = prev[input.data] || { diaBloqueado: false, bloqueios: [], ocupados: [] };
+          return {
+            ...prev,
+            [input.data]: {
+              ...cur,
+              ocupados: [
+                ...cur.ocupados,
+                { agendamentoId, inicio: input.horaInicio, fim: horaFim },
+              ],
+            },
+          };
+        });
+        setDemoAgendamentos((prev) => [...prev, novoAg]);
+        return { agendamentoId };
+      }
+
+      return callCriarAgendamento({
+        studioId: studio.id,
+        data: input.data,
+        horaInicio: input.horaInicio,
+        servicoIds: input.servicoIds,
+        clienteNome: input.clienteNome,
+        clienteWhatsapp: input.clienteWhatsapp,
+        origem: input.origem,
+      });
+    },
+    [studio, isDemo, servicos, demoDisponibilidade]
+  );
+
+  const cancelarAgendamento = useCallback(
+    async (
+      input: Omit<CancelarAgendamentoInput, 'studioId'> & { canceledByAdmin: boolean }
+    ) => {
+      if (!studio) return;
+
+      if (isDemo) {
+        const target = demoAgendamentos.find((a) => a.id === input.agendamentoId);
+        if (!target) return;
+
+        setDemoAgendamentos((prev) =>
+          prev.map((a) =>
+            a.id === input.agendamentoId
+              ? {
+                  ...a,
+                  status: input.canceledByAdmin ? 'cancelado_admin' : 'cancelado_cliente',
+                  motivoCancelamento: input.motivoCancelamento,
+                }
+              : a
+          )
+        );
+        setDemoDisponibilidade((prev) => {
+          const cur = prev[target.data];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [target.data]: {
+              ...cur,
+              ocupados: cur.ocupados.filter((o) => o.agendamentoId !== input.agendamentoId),
+            },
+          };
+        });
+        return;
+      }
+
+      await callCancelarAgendamento({
+        studioId: studio.id,
+        agendamentoId: input.agendamentoId,
+        motivoCancelamento: input.motivoCancelamento,
+      });
+    },
+    [studio, isDemo, demoAgendamentos]
+  );
+
+  const bloquearHorario = useCallback(
+    async (
+      input:
+        | { data: string; acao: 'toggle_dia'; diaBloqueado: boolean; motivoBloqueio?: string }
+        | { data: string; acao: 'adicionar_faixa'; inicio: string; fim: string; motivo?: string }
+        | { data: string; acao: 'remover_faixa'; bloqueioId: string }
+    ) => {
+      if (!studio) return;
+
+      if (isDemo) {
+        setDemoDisponibilidade((prev) => {
+          const cur = prev[input.data] || { diaBloqueado: false, bloqueios: [], ocupados: [] };
+          if (input.acao === 'toggle_dia') {
+            return {
+              ...prev,
+              [input.data]: {
+                ...cur,
+                diaBloqueado: input.diaBloqueado,
+                motivoBloqueio: input.motivoBloqueio,
+              },
+            };
+          }
+          if (input.acao === 'adicionar_faixa') {
+            return {
+              ...prev,
+              [input.data]: {
+                ...cur,
+                bloqueios: [
+                  ...cur.bloqueios,
+                  {
+                    id: `blk-${Date.now()}`,
+                    inicio: input.inicio,
+                    fim: input.fim,
+                    motivo: input.motivo,
+                  },
+                ],
+              },
+            };
+          }
+          return {
+            ...prev,
+            [input.data]: {
+              ...cur,
+              bloqueios: cur.bloqueios.filter((b) => b.id !== input.bloqueioId),
+            },
+          };
+        });
+        return;
+      }
+
+      const payload: BloquearHorarioInput = { ...input, studioId: studio.id };
+      await callBloquearHorarioAdmin(payload);
+    },
+    [studio, isDemo]
+  );
+
+  const concluirAgendamento = useCallback(
+    async (agendamentoId: string) => {
+      if (!studio) return;
+      if (isDemo) {
+        setDemoAgendamentos((prev) =>
+          prev.map((a) => (a.id === agendamentoId ? { ...a, status: 'concluido' } : a))
+        );
+        return;
+      }
+      await marcarAgendamentoConcluido(studio.id, agendamentoId);
+    },
+    [studio, isDemo]
+  );
+
+  const criarServico = useCallback(
+    async (payload: Omit<Servico, 'id'>) => {
+      if (!studio) return;
+      if (isDemo) {
+        const id = `srv-${Date.now()}`;
+        setServicos((prev) => [...prev, { id, ...payload }]);
+        return;
+      }
+      const id = await criarServicoFirestore(studio.id, payload);
+      setServicos((prev) => [...prev, { id, ...payload }]);
+    },
+    [studio, isDemo]
+  );
+
+  const atualizarServico = useCallback(
+    async (servicoId: string, payload: Partial<Omit<Servico, 'id'>>) => {
+      if (!studio) return;
+      if (!isDemo) {
+        await atualizarServicoFirestore(studio.id, servicoId, payload);
+      }
+      setServicos((prev) =>
+        prev.map((s) => (s.id === servicoId ? { ...s, ...payload } : s))
+      );
+    },
+    [studio, isDemo]
+  );
+
+  const excluirServico = useCallback(
+    async (servicoId: string) => {
+      if (!studio) return;
+      if (!isDemo) {
+        await excluirServicoFirestore(studio.id, servicoId);
+      }
+      setServicos((prev) => prev.filter((s) => s.id !== servicoId));
+    },
+    [studio, isDemo]
+  );
+
+  const atualizarStudio = useCallback(
+    async (payload: Partial<Omit<Studio, 'id' | 'ownerId' | 'slug' | 'dominioProprio'>>) => {
+      if (!studio) return;
+      if (!isDemo) {
+        await atualizarStudioFirestore(studio.id, payload);
+      }
+      setStudio((prev) => (prev ? { ...prev, ...payload } : prev));
+    },
+    [studio, isDemo]
+  );
+
+  const salvarAdminFcmToken = useCallback(
+    async (token: string) => {
+      if (!studio || !token) return;
+      if (!isDemo) {
+        await salvarAdminFcmTokenFirestore(studio.id, token);
+      }
+      setStudio((prev) => {
+        if (!prev) return prev;
+        if (prev.adminFcmTokens.includes(token)) return prev;
+        return { ...prev, adminFcmTokens: [...prev.adminFcmTokens, token] };
+      });
+    },
+    [studio, isDemo]
+  );
+
+  return (
+    <TenantContext.Provider
+      value={{
+        resolution,
+        studio,
+        servicos,
+        loading,
+        error,
+        isDemo,
+        basePath,
+        subscribeDisponibilidade,
+        subscribeAgendaDia,
+        loadMeusAgendamentos,
+        criarAgendamento,
+        cancelarAgendamento,
+        bloquearHorario,
+        concluirAgendamento,
+        criarServico,
+        atualizarServico,
+        excluirServico,
+        atualizarStudio,
+        salvarAdminFcmToken,
+      }}
+    >
+      {children}
+    </TenantContext.Provider>
+  );
+}
+
+export function useTenant(): TenantContextValue {
+  const ctx = useContext(TenantContext);
+  if (!ctx) throw new Error('useTenant deve ser usado dentro de TenantProvider.');
+  return ctx;
+}

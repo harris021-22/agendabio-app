@@ -1,0 +1,113 @@
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFunctions, type Functions } from 'firebase/functions';
+import { getMessaging, getToken, isSupported } from 'firebase/messaging';
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
+};
+
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+);
+
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+let db: Firestore | null = null;
+let functions: Functions | null = null;
+let googleProvider: GoogleAuthProvider | null = null;
+
+if (isFirebaseConfigured) {
+  app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  auth.languageCode = 'pt-BR';
+  db = getFirestore(app);
+  functions = getFunctions(app, 'southamerica-east1');
+  googleProvider = new GoogleAuthProvider();
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
+}
+
+export { app, auth, db, functions, googleProvider };
+
+/**
+ * Solicita permissão de notificações e obtém token FCM via Service Worker dedicado.
+ */
+export async function requestFcmToken(): Promise<{
+  token: string | null;
+  error?: string;
+}> {
+  if (!isFirebaseConfigured || !app) {
+    return {
+      token: null,
+      error: 'Firebase não configurado neste ambiente.',
+    };
+  }
+
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return {
+      token: null,
+      error: 'Este navegador não suporta notificações push.',
+    };
+  }
+
+  const supported = await isSupported().catch(() => false);
+  if (!supported) {
+    return {
+      token: null,
+      error:
+        'Notificações push não disponíveis neste navegador. No iPhone, instale o app na Tela de Início primeiro.',
+    };
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return {
+      token: null,
+      error: 'Permissão de notificação recusada no navegador.',
+    };
+  }
+
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+  if (!vapidKey) {
+    return {
+      token: null,
+      error: 'Chave VAPID (VITE_FIREBASE_VAPID_KEY) não configurada.',
+    };
+  }
+
+  try {
+    const swParams = new URLSearchParams({
+      apiKey: firebaseConfig.apiKey,
+      authDomain: firebaseConfig.authDomain,
+      projectId: firebaseConfig.projectId,
+      storageBucket: firebaseConfig.storageBucket,
+      messagingSenderId: firebaseConfig.messagingSenderId,
+      appId: firebaseConfig.appId,
+    });
+
+    const swUrl = `/firebase-messaging-sw.js?${swParams.toString()}`;
+    const registration = await navigator.serviceWorker.register(swUrl);
+    await navigator.serviceWorker.ready;
+
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey,
+      serviceWorkerRegistration: registration,
+    });
+
+    if (!token) {
+      return { token: null, error: 'Não foi possível gerar o token de notificação.' };
+    }
+
+    return { token };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao registrar notificações.';
+    return { token: null, error: message };
+  }
+}

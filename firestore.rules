@@ -1,0 +1,57 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStudioOwner(studioId) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/studios/$(studioId)).data.ownerId == request.auth.uid;
+    }
+
+    // Perfis de usuárias/clientes (acesso exclusivo ao próprio UID)
+    match /usuarios/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Documentos principais dos estúdios
+    match /studios/{studioId} {
+      // Leitura pública para resolver slug/domínio e renderizar Link na Bio
+      allow read: if true;
+
+      // Apenas a dona (ownerId) pode atualizar o estúdio, sem alterar ownerId, slug ou dominioProprio
+      allow update: if isStudioOwner(studioId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'slug', 'dominioProprio']);
+
+      allow create, delete: if false;
+
+      // Catálogo de serviços do estúdio
+      match /servicos/{servicoId} {
+        allow read: if true;
+        allow create, update, delete: if isStudioOwner(studioId);
+      }
+
+      // Documento único por dia (YYYY-MM-DD): leitura pública em tempo real, escrita apenas via Cloud Functions
+      match /disponibilidade/{diaId} {
+        allow read: if true;
+        allow write: if false;
+      }
+
+      // Agendamentos: leitura restrita à dona do estúdio ou à própria cliente dona do agendamento
+      match /agendamentos/{agendamentoId} {
+        allow read: if isStudioOwner(studioId)
+          || (isSignedIn() && resource.data.clienteUid == request.auth.uid);
+
+        // Criação e cancelamento ocorrem exclusivamente via Callable Cloud Functions com runTransaction
+        allow create, delete: if false;
+
+        // Dona pode marcar apenas status = 'concluido' diretamente
+        allow update: if isStudioOwner(studioId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status == 'concluido';
+      }
+    }
+  }
+}
