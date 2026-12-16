@@ -69,10 +69,22 @@ export function LandingPage() {
   return (
     <div className="min-h-dvh bg-[#FAF8F6] text-zinc-900">
       <header className="border-b border-zinc-200/80 bg-white/90 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5">
-          <span className="font-editorial text-xl font-semibold tracking-tight text-zinc-900">
-            Agenda na Bio
-          </span>
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/icons/hrwebdesign-logo.png"
+              alt="HR Web Design"
+              className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-xs"
+            />
+            <div className="leading-tight">
+              <span className="font-editorial block text-xl font-semibold tracking-tight text-zinc-900">
+                Agenda na Bio
+              </span>
+              <span className="block text-[11px] font-medium text-zinc-500">
+                por HR Web Design
+              </span>
+            </div>
+          </div>
           <Link
             to={bioUrl}
             className="transition-surface rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xs"
