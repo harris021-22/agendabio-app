@@ -15,7 +15,7 @@ interface PushNotificationBannerProps {
 }
 
 function getSyncKey(studioId: string, mode: AppMode, uid?: string): string {
-  return `agendabio_push_${studioId}_${mode}_${uid || 'anon'}`;
+  return `agendabio_push_v2_${studioId}_${mode}_${uid || 'anon'}`;
 }
 
 export function PushNotificationBanner({

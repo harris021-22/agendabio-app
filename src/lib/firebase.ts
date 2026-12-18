@@ -116,8 +116,25 @@ export async function requestFcmToken(): Promise<{
     });
 
     const swUrl = `/firebase-messaging-sw.js?${swParams.toString()}`;
-    const registration = await navigator.serviceWorker.register(swUrl);
-    await navigator.serviceWorker.ready;
+    const registration = await navigator.serviceWorker.register(swUrl, {
+      scope: '/firebase-cloud-messaging-push-scope',
+    });
+
+    // Aguarda este Service Worker específico ativar (sem confundir com /sw.js ou /sw-admin.js)
+    if (!registration.active) {
+      await new Promise<void>((resolve) => {
+        const sw = registration.installing || registration.waiting;
+        if (!sw) {
+          resolve();
+          return;
+        }
+        sw.addEventListener('statechange', () => {
+          if (sw.state === 'activated' || sw.state === 'redundant') {
+            resolve();
+          }
+        });
+      });
+    }
 
     const messaging = getMessaging(app);
     const token = await getToken(messaging, {
