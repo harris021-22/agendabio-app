@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useTenant } from '../../context/TenantContext';
 import { formatCurrencyBRL, formatDatePtShort } from '../../lib/formatters';
 import { AuthModal } from './AuthModal';
+import { PwaInstallBanner } from '../PwaInstallBanner';
+import { PushNotificationBanner } from '../PushNotificationBanner';
 import type { Agendamento, Studio } from '../../types/domain';
 
 interface PublicMyBookingsTabProps {
@@ -119,6 +121,11 @@ export function PublicMyBookingsTab({
           <LogOut className="h-3.5 w-3.5" />
           Sair
         </button>
+      </div>
+
+      <div className="space-y-2.5">
+        <PwaInstallBanner studioName={studio.nome} mode="public" compact />
+        <PushNotificationBanner studio={studio} mode="public" isDemo={isDemo} compact />
       </div>
 
       {loading ? (

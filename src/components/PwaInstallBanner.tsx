@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Download, Share, PlusSquare, X, Smartphone } from 'lucide-react';
+import { Download, MoreVertical, PlusSquare, Share, Smartphone, X } from 'lucide-react';
+import {
+  getPwaInstallState,
+  subscribePwaInstall,
+  triggerNativePwaInstall,
+  type BeforeInstallPromptEvent,
+} from '../lib/pwaPrompt';
 import type { AppMode } from '../types/domain';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 interface PwaInstallBannerProps {
   studioName: string;
@@ -16,8 +17,10 @@ interface PwaInstallBannerProps {
 function detectIosSafari(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent;
-  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return isIos;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
 }
 
 function isStandaloneMode(): boolean {
@@ -29,50 +32,39 @@ function isStandaloneMode(): boolean {
   );
 }
 
-export function PwaInstallBanner({ studioName, mode, compact = false }: PwaInstallBannerProps) {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [showIosModal, setShowIosModal] = useState(false);
+export function PwaInstallBanner({
+  studioName,
+  mode,
+  compact = false,
+}: PwaInstallBannerProps) {
+  const initial = getPwaInstallState();
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    initial.deferredPrompt
+  );
+  const [installed, setInstalled] = useState(initial.installed);
+  const [showInstructionsModal, setShowInstructionsModal] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [installed, setInstalled] = useState(false);
 
   const isIos = detectIosSafari();
   const standalone = isStandaloneMode();
 
   useEffect(() => {
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-    const appInstalledHandler = () => {
-      setInstalled(true);
-      setDeferredPrompt(null);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    window.addEventListener('appinstalled', appInstalledHandler);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handler);
-      window.removeEventListener('appinstalled', appInstalledHandler);
-    };
+    return subscribePwaInstall((next) => {
+      setDeferredPrompt(next.deferredPrompt);
+      setInstalled(next.installed);
+    });
   }, []);
 
   if (standalone || installed || dismissed) return null;
-  if (!deferredPrompt && !isIos) return null;
 
   const appLabel = mode === 'admin' ? `Admin - ${studioName}` : studioName;
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setInstalled(true);
-      }
-      setDeferredPrompt(null);
-      return;
+      const outcome = await triggerNativePwaInstall();
+      if (outcome !== 'unavailable') return;
     }
-    if (isIos) {
-      setShowIosModal(true);
-    }
+    setShowInstructionsModal(true);
   };
 
   return (
@@ -94,10 +86,12 @@ export function PwaInstallBanner({ studioName, mode, compact = false }: PwaInsta
           </div>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-zinc-900">
-              Instalar app {mode === 'admin' ? 'do painel' : 'do estúdio'}
+              Instalar app {mode === 'admin' ? 'da administradora' : 'do estúdio'}
             </p>
             <p className="truncate text-xs text-zinc-500">
-              Acesso rápido na tela inicial para {appLabel}
+              {mode === 'admin'
+                ? `Ícone direto no celular para gerenciar ${studioName}`
+                : `Acesso rápido na tela inicial para ${appLabel}`}
             </p>
           </div>
         </div>
@@ -126,21 +120,21 @@ export function PwaInstallBanner({ studioName, mode, compact = false }: PwaInsta
         </div>
       </div>
 
-      {showIosModal && (
+      {showInstructionsModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center">
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-zinc-900">
-                  Instalar no iPhone / Safari
+                  {isIos ? 'Instalar no iPhone / Safari' : 'Instalar aplicativo no aparelho'}
                 </h3>
                 <p className="mt-1 text-sm text-zinc-600">
-                  Adicione <strong>{appLabel}</strong> à Tela de Início em 3 passos simples:
+                  Adicione <strong>{appLabel}</strong> à Tela de Início em poucos toques:
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowIosModal(false)}
+                onClick={() => setShowInstructionsModal(false)}
                 aria-label="Fechar"
                 className="rounded-xl p-2 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
               >
@@ -148,31 +142,54 @@ export function PwaInstallBanner({ studioName, mode, compact = false }: PwaInsta
               </button>
             </div>
 
-            <ol className="space-y-3 text-sm text-zinc-700">
-              <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
-                <Share className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
-                <span>
-                  1. Toque no ícone de <strong>Compartilhar</strong> na barra inferior do Safari.
-                </span>
-              </li>
-              <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
-                <PlusSquare className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
-                <span>
-                  2. Role a lista e escolha <strong>Adicionar à Tela de Início</strong>.
-                </span>
-              </li>
-              <li className="rounded-xl bg-zinc-50 p-3">
-                3. Confirme tocando em <strong>Adicionar</strong> e abra o app pelo ícone criado.
-              </li>
-            </ol>
+            {isIos ? (
+              <ol className="space-y-3 text-sm text-zinc-700">
+                <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
+                  <Share className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
+                  <span>
+                    1. Toque no ícone de <strong>Compartilhar</strong> na barra do Safari.
+                  </span>
+                </li>
+                <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
+                  <PlusSquare className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
+                  <span>
+                    2. Role a lista e escolha <strong>Adicionar à Tela de Início</strong>.
+                  </span>
+                </li>
+                <li className="rounded-xl bg-zinc-50 p-3">
+                  3. Confirme em <strong>Adicionar</strong> e abra o app pelo ícone na tela inicial.
+                </li>
+              </ol>
+            ) : (
+              <ol className="space-y-3 text-sm text-zinc-700">
+                <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
+                  <MoreVertical className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
+                  <span>
+                    1. Toque no menu <strong>⋮</strong> (ou ícone de instalação na barra de endereço do navegador).
+                  </span>
+                </li>
+                <li className="flex items-start gap-3 rounded-xl bg-zinc-50 p-3">
+                  <Download className="mt-0.5 h-5 w-5 shrink-0 text-zinc-700" />
+                  <span>
+                    2. Escolha <strong>Instalar aplicativo</strong> ou{' '}
+                    <strong>Adicionar à tela inicial</strong>.
+                  </span>
+                </li>
+                <li className="rounded-xl bg-zinc-50 p-3">
+                  3. Confirme para ter o ícone próprio de <strong>{appLabel}</strong> no aparelho.
+                </li>
+              </ol>
+            )}
 
-            <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
-              Importante: no iOS, o recebimento de notificações de lembrete só funciona depois de instalar o app na Tela de Início e abri-lo por lá.
-            </p>
+            {isIos && (
+              <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                Importante: no iPhone, o recebimento de notificações só funciona após instalar o app na Tela de Início e abri-lo pelo ícone criado.
+              </p>
+            )}
 
             <button
               type="button"
-              onClick={() => setShowIosModal(false)}
+              onClick={() => setShowInstructionsModal(false)}
               className="mt-5 w-full rounded-xl py-3 text-sm font-semibold"
               style={{
                 backgroundColor: 'var(--studio-primary)',

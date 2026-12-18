@@ -106,6 +106,7 @@ export function PublicStudioApp() {
               <PublicAppHomeTab
                 studio={studio}
                 servicos={servicos}
+                isDemo={isDemo}
                 onStartBooking={() => setAppTab('book')}
                 onSelectServiceAndBook={(servicoId) => {
                   setPreselectedServiceId(servicoId);

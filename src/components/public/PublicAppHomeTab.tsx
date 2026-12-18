@@ -13,12 +13,14 @@ import { useTenant } from '../../context/TenantContext';
 import { formatCurrencyBRL, formatDatePtShort, formatDurationPt } from '../../lib/formatters';
 import { getDayOfWeekKey, getTodayBrtISO } from '../../lib/slots';
 import { PwaInstallBanner } from '../PwaInstallBanner';
+import { PushNotificationBanner } from '../PushNotificationBanner';
 import { StudioAvatar } from '../StudioAvatar';
 import type { Agendamento, Servico, Studio } from '../../types/domain';
 
 interface PublicAppHomeTabProps {
   studio: Studio;
   servicos: Servico[];
+  isDemo?: boolean;
   onStartBooking: () => void;
   onSelectServiceAndBook: (servicoId: string) => void;
   onOpenMyBookings: () => void;
@@ -28,6 +30,7 @@ interface PublicAppHomeTabProps {
 export function PublicAppHomeTab({
   studio,
   servicos,
+  isDemo = false,
   onStartBooking,
   onSelectServiceAndBook,
   onOpenMyBookings,
@@ -139,6 +142,12 @@ export function PublicAppHomeTab({
         </button>
       </section>
 
+      {/* Instalação do app do estúdio + Notificações para a cliente */}
+      <section aria-label="Aplicativo e notificações" className="space-y-2.5">
+        <PwaInstallBanner studioName={studio.nome} mode="public" compact />
+        <PushNotificationBanner studio={studio} mode="public" isDemo={isDemo} compact />
+      </section>
+
       {/* Próximo agendamento da cliente logada (se houver) */}
       {nextBooking && (
         <section className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-xs">
@@ -241,8 +250,6 @@ export function PublicAppHomeTab({
           )}
         </section>
       )}
-
-      <PwaInstallBanner studioName={studio.nome} mode="public" compact />
     </div>
   );
 }

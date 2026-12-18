@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { TopModeSwitcher } from '../components/TopModeSwitcher';
+import { PwaInstallBanner } from '../components/PwaInstallBanner';
+import { PushNotificationBanner } from '../components/PushNotificationBanner';
 import { AdminAgendaTab } from '../components/admin/AdminAgendaTab';
 import { AdminConfigTab } from '../components/admin/AdminConfigTab';
 import { AdminHorariosTab } from '../components/admin/AdminHorariosTab';
@@ -120,7 +122,13 @@ export function AdminStudioApp() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-2xl px-4 pt-5">
+      <main className="mx-auto w-full max-w-2xl space-y-4 px-4 pt-5">
+        {activeTab !== 'config' && (
+          <div className="space-y-2.5">
+            <PwaInstallBanner studioName={studio.nome} mode="admin" compact />
+            <PushNotificationBanner studio={studio} mode="admin" isDemo={isDemo} compact />
+          </div>
+        )}
         {activeTab === 'agenda' && (
           <AdminAgendaTab studio={studio} servicos={servicos} />
         )}
