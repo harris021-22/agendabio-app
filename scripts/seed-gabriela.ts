@@ -69,14 +69,8 @@ async function main() {
       },
       linksBio: [
         {
-          titulo: 'WhatsApp',
-          descricao: 'Tire dúvidas ou fale diretamente pelo WhatsApp.',
-          url: 'https://wa.me/554599285113',
-          tipo: 'whatsapp',
-        },
-        {
-          titulo: 'Instagram @gabs_cordeiroo',
-          descricao: 'Acompanhe resultados, novidades e avisos.',
+          titulo: 'Resultados',
+          descricao: 'Acompanhe resultados e novidades no Instagram @gabs_cordeiroo.',
           url: 'https://instagram.com/gabs_cordeiroo',
           tipo: 'instagram',
         },
@@ -85,6 +79,12 @@ async function main() {
           descricao: 'Rua Helena Gurgacz, 196 · Esmeralda, Cascavel/PR',
           url: 'https://maps.google.com/?q=Rua+Helena+Gurgacz,+196,+Esmeralda,+Cascavel+PR,+85806-775,+Brasil',
           tipo: 'maps',
+        },
+        {
+          titulo: 'Fale Conosco',
+          descricao: 'Tire suas dúvidas ou fale diretamente pelo WhatsApp.',
+          url: 'https://wa.me/554599285113',
+          tipo: 'whatsapp',
         },
       ],
       regras: [
