@@ -3,10 +3,15 @@ import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getFunctions, type Functions } from 'firebase/functions';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
+import { resolveFirebaseAuthDomain } from './authDomain';
+
+const defaultAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '';
+const runtimeHostname =
+  typeof window !== 'undefined' ? window.location.hostname : undefined;
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  authDomain: resolveFirebaseAuthDomain(runtimeHostname, defaultAuthDomain),
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
