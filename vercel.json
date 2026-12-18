@@ -13,6 +13,10 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/:slug([a-zA-Z0-9_-]+)/admin/",
+      "destination": "/api/og-page?slug=:slug&mode=admin"
+    },
+    {
       "source": "/:slug([a-zA-Z0-9_-]+)/admin",
       "destination": "/api/og-page?slug=:slug&mode=admin"
     },
@@ -28,6 +32,19 @@
   "headers": [
     {
       "source": "/firebase-messaging-sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
+        }
+      ]
+    },
+    {
+      "source": "/sw-admin.js",
       "headers": [
         {
           "key": "Cache-Control",

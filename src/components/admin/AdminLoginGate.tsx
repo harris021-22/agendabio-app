@@ -96,11 +96,15 @@ export function AdminLoginGate({ studio, isDemo }: AdminLoginGateProps) {
     }
   };
 
+  const adminLogoUrl = studio.logoUrl?.endsWith('/logo.png')
+    ? studio.logoUrl.replace(/\/logo\.png$/, '/admin-logo.png')
+    : studio.logoUrl;
+
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-8">
       <div className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-6 shadow-xs">
         <div className="flex flex-col items-center text-center">
-          <StudioAvatar name={studio.nome} logoUrl={studio.logoUrl} size="md" />
+          <StudioAvatar name={studio.nome} logoUrl={adminLogoUrl} size="md" />
           <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500">
             <Lock className="h-3.5 w-3.5" />
             Painel Administrativo

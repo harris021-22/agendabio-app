@@ -40,7 +40,13 @@ export function useDynamicPwaMeta(
       appleTitle.content = appTitle;
     }
 
-    const iconHref = studio?.logoUrl?.trim() || '/icons/icon-192.png';
+    const baseIcon = studio?.logoUrl?.trim() || '/icons/icon-192.png';
+    const iconHref =
+      mode === 'admin'
+        ? baseIcon.endsWith('/logo.png')
+          ? baseIcon.replace(/\/logo\.png$/, '/admin-logo.png')
+          : '/icons/admin-icon-512.png'
+        : baseIcon;
     const favicon = document.getElementById('dynamic-favicon') as HTMLLinkElement | null;
     if (favicon) {
       favicon.href = iconHref;

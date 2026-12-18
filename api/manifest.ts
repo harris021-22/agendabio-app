@@ -60,12 +60,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const adminQuerySuffix = demoQueryParams.toString() ? `?${demoQueryParams.toString()}` : '';
   const startUrl =
     mode === 'admin'
-      ? `${basePath}/admin${adminQuerySuffix}`
+      ? `${basePath}/admin/${adminQuerySuffix}`
       : `${basePath || '/'}?${publicParams.toString()}`;
 
-  const scope = mode === 'admin' ? `${basePath}/admin` : `${basePath || '/'}`;
+  const scope = mode === 'admin' ? `${basePath}/admin/` : `${basePath || '/'}`;
   const manifestId =
-    mode === 'admin' ? `${basePath}/admin?pwa=admin` : `${basePath || '/'}?pwa=public`;
+    mode === 'admin' ? `${basePath}/admin/?pwa=admin` : `${basePath || '/'}?pwa=public`;
 
   const appName = mode === 'admin' ? `Admin - ${info.nome}` : info.nome;
   const shortName = appName.length > 16 ? `${appName.slice(0, 15)}…` : appName;
@@ -74,37 +74,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     info.logoUrl && (info.logoUrl.startsWith('/') || info.logoUrl.startsWith('https://'))
   );
 
-  const icons = hasCustomLogo && info.logoUrl
-    ? [
-        {
-          src: info.logoUrl.endsWith('/logo.png')
-            ? info.logoUrl.replace(/\/logo\.png$/, '/icon-192.png')
-            : info.logoUrl,
-          sizes: '192x192',
-          type: 'image/png',
-          purpose: 'any maskable',
-        },
-        {
-          src: info.logoUrl,
-          sizes: '512x512',
-          type: 'image/png',
-          purpose: 'any maskable',
-        },
-      ]
-    : [
-        {
-          src: '/icons/icon-192.png',
-          sizes: '192x192',
-          type: 'image/png',
-          purpose: 'any maskable',
-        },
-        {
-          src: '/icons/icon-512.png',
-          sizes: '512x512',
-          type: 'image/png',
-          purpose: 'any maskable',
-        },
-      ];
+  let icon192 = '/icons/icon-192.png';
+  let icon512 = '/icons/icon-512.png';
+
+  if (mode === 'admin') {
+    if (hasCustomLogo && info.logoUrl && info.logoUrl.endsWith('/logo.png')) {
+      icon192 = info.logoUrl.replace(/\/logo\.png$/, '/admin-icon-192.png');
+      icon512 = info.logoUrl.replace(/\/logo\.png$/, '/admin-logo.png');
+    } else {
+      icon192 = '/icons/admin-icon-192.png';
+      icon512 = '/icons/admin-icon-512.png';
+    }
+  } else if (hasCustomLogo && info.logoUrl) {
+    icon192 = info.logoUrl.endsWith('/logo.png')
+      ? info.logoUrl.replace(/\/logo\.png$/, '/icon-192.png')
+      : info.logoUrl;
+    icon512 = info.logoUrl;
+  }
+
+  const icons = [
+    {
+      src: icon192,
+      sizes: '192x192',
+      type: 'image/png',
+      purpose: 'any maskable',
+    },
+    {
+      src: icon512,
+      sizes: '512x512',
+      type: 'image/png',
+      purpose: 'any maskable',
+    },
+  ];
 
   const manifest = {
     id: manifestId,

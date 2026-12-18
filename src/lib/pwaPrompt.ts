@@ -35,9 +35,18 @@ if (typeof window !== 'undefined') {
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // Ignora erro caso navegador bloqueie Service Worker neste contexto
-      });
+      const path = window.location.pathname;
+      const isAdminRoute = /\/admin\/?$/.test(path);
+      if (isAdminRoute) {
+        const adminScope = path.endsWith('/') ? path : `${path}/`;
+        navigator.serviceWorker
+          .register('/sw-admin.js', { scope: adminScope })
+          .catch(() => {});
+      } else {
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/' })
+          .catch(() => {});
+      }
     });
   }
 }

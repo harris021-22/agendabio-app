@@ -60,7 +60,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       mode === 'admin'
         ? `Painel administrativo de ${info.nome}.`
         : info.descricao || `Agende seu horário online em ${info.nome}.`;
-    const imageUrl = resolveAbsoluteUrl(origin, info.logoUrl || info.fotoCapaUrl);
+    const rawIconPath =
+      mode === 'admin'
+        ? info.logoUrl?.endsWith('/logo.png')
+          ? info.logoUrl.replace(/\/logo\.png$/, '/admin-logo.png')
+          : '/icons/admin-icon-512.png'
+        : info.logoUrl || info.fotoCapaUrl;
+    const imageUrl = resolveAbsoluteUrl(origin, rawIconPath);
     const pageUrl =
       mode === 'admin' ? `${origin}/${rawSlug}/admin` : `${origin}/${rawSlug}`;
     const manifestUrl =
