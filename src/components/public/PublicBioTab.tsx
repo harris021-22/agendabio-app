@@ -1,35 +1,21 @@
 import { useState } from 'react';
 import {
   Calendar,
-  CalendarCheck,
-  ChevronDown,
   ChevronRight,
-  Clock,
   ExternalLink,
   FileText,
   Globe,
   Instagram,
   MapPin,
   MessageCircle,
-  Sparkles,
 } from 'lucide-react';
-import type { DiaSemanaKey, LinkBio, LinkBioTipo, Studio } from '../../types/domain';
+import type { LinkBio, LinkBioTipo, Studio } from '../../types/domain';
 
 interface PublicBioTabProps {
   studio: Studio;
   onStartBooking: () => void;
-  onOpenMyBookings: () => void;
+  onOpenProcedures: () => void;
 }
-
-const WEEKDAY_LABELS: Array<{ key: DiaSemanaKey; label: string }> = [
-  { key: '1', label: 'Segunda' },
-  { key: '2', label: 'Terça' },
-  { key: '3', label: 'Quarta' },
-  { key: '4', label: 'Quinta' },
-  { key: '5', label: 'Sexta' },
-  { key: '6', label: 'Sábado' },
-  { key: '0', label: 'Domingo' },
-];
 
 function splitStudioTitle(fullName: string): { kicker: string | null; mainName: string } {
   const match = fullName
@@ -78,10 +64,10 @@ function defaultDescriptionForTipo(tipo: LinkBioTipo): string {
 }
 
 function LinkCardIcon({ tipo }: { tipo: LinkBioTipo }) {
-  if (tipo === 'whatsapp') return <MessageCircle className="h-5 w-5 stroke-[1.6]" />;
-  if (tipo === 'instagram') return <Sparkles className="h-5 w-5 stroke-[1.6]" />;
-  if (tipo === 'maps') return <MapPin className="h-5 w-5 stroke-[1.6]" />;
-  return <ExternalLink className="h-5 w-5 stroke-[1.6]" />;
+  if (tipo === 'whatsapp') return <MessageCircle className="h-[18px] w-[18px] stroke-[1.45]" />;
+  if (tipo === 'instagram') return <Instagram className="h-[18px] w-[18px] stroke-[1.45]" />;
+  if (tipo === 'maps') return <MapPin className="h-[18px] w-[18px] stroke-[1.45]" />;
+  return <ExternalLink className="h-[18px] w-[18px] stroke-[1.45]" />;
 }
 
 function QuickSocialIcon({ tipo }: { tipo: LinkBioTipo }) {
@@ -94,10 +80,9 @@ function QuickSocialIcon({ tipo }: { tipo: LinkBioTipo }) {
 export function PublicBioTab({
   studio,
   onStartBooking,
-  onOpenMyBookings,
+  onOpenProcedures,
 }: PublicBioTabProps) {
   const [heroImgError, setHeroImgError] = useState(false);
-  const [hoursOpen, setHoursOpen] = useState(false);
 
   const heroPhoto = !heroImgError ? studio.fotoCapaUrl || studio.logoUrl : '';
   const hasHeroPhoto = Boolean(heroPhoto);
@@ -356,7 +341,7 @@ export function PublicBioTab({
 
         <button
           type="button"
-          onClick={onStartBooking}
+          onClick={onOpenProcedures}
           className="bio-card-shadow transition-surface group flex w-full items-center gap-3.5 rounded-[28px] border border-white/95 bg-white/88 px-3.5 py-3 text-left backdrop-blur-xs hover:bg-white active:scale-[0.99]"
         >
           <div
@@ -384,37 +369,7 @@ export function PublicBioTab({
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenMyBookings}
-          className="bio-card-shadow transition-surface group flex w-full items-center gap-3.5 rounded-[28px] border border-white/95 bg-white/88 px-3.5 py-3 text-left backdrop-blur-xs hover:bg-white active:scale-[0.99]"
-        >
-          <div
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-black/6 bg-[#FAF8F5]"
-            style={{ color: 'var(--studio-primary)' }}
-          >
-            <CalendarCheck className="h-[18px] w-[18px] stroke-[1.45]" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p
-              className="text-[13px] font-semibold tracking-[0.07em] uppercase"
-              style={{ color: 'var(--studio-primary)' }}
-            >
-              Meus Horários
-            </p>
-            <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-600">
-              Acompanhe seus atendimentos marcados ou desmarque fácil.
-            </p>
-          </div>
-          <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/6 bg-[#FAF8F5] transition-transform group-hover:translate-x-0.5"
-            style={{ color: 'var(--studio-primary)' }}
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </div>
-        </button>
-
-        {studio.linksBio.map((link, index) => (
+        {studio.linksBio.slice(0, 3).map((link, index) => (
           <a
             key={`${link.titulo}-${index}`}
             href={link.url}
@@ -447,54 +402,6 @@ export function PublicBioTab({
             </div>
           </a>
         ))}
-
-        {/* Horário de atendimento expansível */}
-        <div className="bio-card-shadow overflow-hidden rounded-[28px] border border-white/95 bg-white/85 backdrop-blur-xs">
-          <button
-            type="button"
-            onClick={() => setHoursOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between px-3.5 py-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400/50"
-          >
-            <div className="flex items-center gap-3.5">
-              <div
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-black/6 bg-[#FAF8F5]"
-                style={{ color: 'var(--studio-primary)' }}
-              >
-                <Clock className="h-[18px] w-[18px] stroke-[1.45]" />
-              </div>
-              <span
-                className="text-[13px] font-semibold tracking-[0.07em] uppercase"
-                style={{ color: 'var(--studio-primary)' }}
-              >
-                Horário de atendimento
-              </span>
-            </div>
-            <div
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/6 bg-[#FAF8F5]"
-              style={{ color: 'var(--studio-primary)' }}
-            >
-              <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${hoursOpen ? 'rotate-180' : ''}`}
-              />
-            </div>
-          </button>
-
-          {hoursOpen && (
-            <dl className="divide-y divide-black/5 border-t border-black/5 px-5 py-2 text-xs">
-              {WEEKDAY_LABELS.map(({ key, label }) => {
-                const dia = studio.expediente[key];
-                return (
-                  <div key={key} className="flex items-center justify-between py-2">
-                    <dt className="text-zinc-600">{label}</dt>
-                    <dd className="tabular-nums font-medium text-zinc-900">
-                      {dia?.ativo ? `${dia.inicio} às ${dia.fim}` : 'Fechado'}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-          )}
-        </div>
       </section>
 
       {/* Rodapé editorial CONECTE-SE */}

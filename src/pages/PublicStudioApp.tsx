@@ -98,7 +98,7 @@ export function PublicStudioApp() {
           <PublicBioTab
             studio={studio}
             onStartBooking={() => openAppSurface('book')}
-            onOpenMyBookings={() => openAppSurface('mine')}
+            onOpenProcedures={() => openAppSurface('home')}
           />
         ) : (
           <>
