@@ -6,6 +6,8 @@ interface SendPushOptions {
   title: string;
   body: string;
   url: string;
+  icon?: string;
+  tag?: string;
   /** Referência do documento para limpar tokens inválidos */
   cleanupTarget: {
     docPath: string;
@@ -22,16 +24,21 @@ export async function sendPushAndCleanTokens(options: SendPushOptions): Promise<
   const uniqueTokens = Array.from(new Set(options.tokens.filter(Boolean)));
   if (uniqueTokens.length === 0) return;
 
+  // Payload apenas em `data` para evitar notificação duplicada do SDK no Service Worker
+  // e permitir exibir sempre o ícone/logo correto de cada estúdio.
   const response = await admin.messaging().sendEachForMulticast({
     tokens: uniqueTokens,
-    notification: {
+    data: {
       title: options.title,
       body: options.body,
-    },
-    data: {
       url: options.url,
+      ...(options.icon ? { icon: options.icon } : {}),
+      tag: options.tag || 'agendabio-update',
     },
     webpush: {
+      headers: {
+        Urgency: 'high',
+      },
       fcmOptions: {
         link: options.url,
       },

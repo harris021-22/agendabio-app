@@ -32,6 +32,7 @@ interface StudioDoc {
   slug: string;
   dominioProprio: string | null;
   ownerId: string;
+  logoUrl?: string;
   expediente: Record<string, ExpedienteDia>;
   adminFcmTokens?: string[];
 }
@@ -70,18 +71,45 @@ function isStudioAdmin(
   return studio.ownerId === uid || isSuperAdminToken(token);
 }
 
-function buildStudioUrls(studio: StudioDoc): { publicUrl: string; adminUrl: string } {
+function buildStudioUrls(studio: StudioDoc): { publicUrl: string; adminUrl: string; origin: string } {
   if (studio.dominioProprio) {
+    const origin = `https://${studio.dominioProprio}`;
     return {
-      publicUrl: `https://${studio.dominioProprio}/`,
-      adminUrl: `https://${studio.dominioProprio}/admin`,
+      origin,
+      publicUrl: `${origin}/`,
+      adminUrl: `${origin}/admin/`,
     };
   }
-  const baseDomain = process.env.APP_PUBLIC_DOMAIN || 'agendabio.app.br';
+  const baseDomain = process.env.APP_PUBLIC_DOMAIN || 'www.agendabio.app.br';
+  const origin = `https://${baseDomain}`;
   return {
-    publicUrl: `https://${baseDomain}/${studio.slug}`,
-    adminUrl: `https://${baseDomain}/${studio.slug}/admin`,
+    origin,
+    publicUrl: `${origin}/${studio.slug}`,
+    adminUrl: `${origin}/${studio.slug}/admin/`,
   };
+}
+
+function buildStudioPushIcon(studio: StudioDoc | undefined, mode: 'public' | 'admin'): string {
+  const baseDomain = process.env.APP_PUBLIC_DOMAIN || 'www.agendabio.app.br';
+  const origin = studio?.dominioProprio ? `https://${studio.dominioProprio}` : `https://${baseDomain}`;
+  const fallback = mode === 'admin' ? `${origin}/icons/admin-icon-192.png` : `${origin}/icons/icon-192.png`;
+  const rawLogo = studio?.logoUrl?.trim();
+  if (!rawLogo) return fallback;
+  if (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) {
+    return mode === 'admin' && rawLogo.endsWith('/logo.png')
+      ? rawLogo.replace(/\/logo\.png$/, '/admin-icon-192.png')
+      : mode === 'public' && rawLogo.endsWith('/logo.png')
+        ? rawLogo.replace(/\/logo\.png$/, '/icon-192.png')
+        : rawLogo;
+  }
+  const path = rawLogo.startsWith('/') ? rawLogo : `/${rawLogo}`;
+  if (mode === 'admin' && path.endsWith('/logo.png')) {
+    return `${origin}${path.replace(/\/logo\.png$/, '/admin-icon-192.png')}`;
+  }
+  if (mode === 'public' && path.endsWith('/logo.png')) {
+    return `${origin}${path.replace(/\/logo\.png$/, '/icon-192.png')}`;
+  }
+  return `${origin}${path}`;
 }
 
 /**
@@ -283,6 +311,8 @@ export const criarAgendamento = onCall(
       title: `Novo agendamento: ${clienteNome.trim()}`,
       body: `${data.split('-').reverse().join('/')} às ${horaInicio} · ${resumoServicos}`,
       url: urls.adminUrl,
+      icon: buildStudioPushIcon(studio, 'admin'),
+      tag: `booking-${agendamentoRef.id}`,
       cleanupTarget: {
         docPath: `studios/${studioId}`,
         fieldName: 'adminFcmTokens',
@@ -404,6 +434,8 @@ export const cancelarAgendamento = onCall(
             ? `Seu horário de ${dataBr} às ${info.horaInicio} foi desmarcado: "${reasonText}"`
             : `Seu horário de ${dataBr} às ${info.horaInicio} foi desmarcado pelo estúdio.`,
           url: urls.publicUrl,
+          icon: buildStudioPushIcon(studio, 'public'),
+          tag: `cancel-${agendamentoId}`,
           cleanupTarget: {
             docPath: `usuarios/${info.clienteUid}`,
             fieldName: 'fcmTokens',
@@ -416,6 +448,8 @@ export const cancelarAgendamento = onCall(
         title: `Cancelamento: ${info.clienteNome}`,
         body: `O horário de ${dataBr} às ${info.horaInicio} foi cancelado pela cliente e já voltou a ficar livre.`,
         url: urls.adminUrl,
+        icon: buildStudioPushIcon(studio, 'admin'),
+        tag: `cancel-${agendamentoId}`,
         cleanupTarget: {
           docPath: `studios/${studioId}`,
           fieldName: 'adminFcmTokens',
@@ -575,6 +609,8 @@ export const lembreteDiaScheduler = onSchedule(
             title: `Lembrete de hoje — ${ag.studioNome}`,
             body: `Lembrete: seu atendimento no ${ag.studioNome} é hoje às ${ag.horaInicio}`,
             url,
+            icon: buildStudioPushIcon(studioData, 'public'),
+            tag: `reminder-day-${docSnap.id}`,
             cleanupTarget: {
               docPath: `usuarios/${ag.clienteUid}`,
               fieldName: 'fcmTokens',
@@ -631,6 +667,8 @@ export const lembrete30MinScheduler = onSchedule(
             title: `Seu horário está chegando — ${ag.studioNome}`,
             body: `Faltam 30 minutos para o seu horário no ${ag.studioNome} (${ag.horaInicio})!`,
             url,
+            icon: buildStudioPushIcon(studioData, 'public'),
+            tag: `reminder-30m-${docSnap.id}`,
             cleanupTarget: {
               docPath: `usuarios/${ag.clienteUid}`,
               fieldName: 'fcmTokens',

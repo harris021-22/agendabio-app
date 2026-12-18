@@ -20,15 +20,21 @@ if (apiKey && projectId && appId && messagingSenderId) {
 
   const messaging = firebase.messaging();
 
+  // Exibe notificação única (payload data-only do servidor) usando sempre o logo do estúdio
   messaging.onBackgroundMessage((payload) => {
-    const title = payload.notification?.title || 'Agenda na Bio';
-    const body = payload.notification?.body || 'Você tem uma atualização na sua agenda.';
-    const targetUrl = payload.data?.url || '/';
+    const data = payload.data || {};
+    const title = data.title || payload.notification?.title || 'Agenda na Bio';
+    const body = data.body || payload.notification?.body || 'Você tem uma atualização na sua agenda.';
+    const targetUrl = data.url || '/';
+    const icon = data.icon || '/icons/icon-192.png';
+    const tag = data.tag || 'agendabio-update';
 
-    self.registration.showNotification(title, {
+    return self.registration.showNotification(title, {
       body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
+      icon,
+      badge: icon,
+      tag,
+      renotify: true,
       data: { url: targetUrl },
     });
   });
