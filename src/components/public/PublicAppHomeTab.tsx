@@ -51,7 +51,7 @@ export function PublicAppHomeTab({
     }
     return {
       open: true,
-      label: `Aberto hoje · ${exp.inicio} às ${exp.fim}`,
+      label: `Aberto hoje · ${exp.inicio}–${exp.fim}`,
     };
   }, [studio.expediente]);
 
@@ -89,16 +89,16 @@ export function PublicAppHomeTab({
       <header className="flex items-center gap-3.5 rounded-3xl border border-zinc-200/90 bg-white p-4 shadow-xs">
         <StudioAvatar name={studio.nome} logoUrl={studio.logoUrl} size="md" />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-bold tracking-tight text-zinc-900">
+          <h1 className="text-[15px] font-bold leading-tight tracking-tight text-zinc-900">
             {studio.nome}
           </h1>
-          <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-zinc-600">
+          <p className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-zinc-600">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
                 todayStatus.open ? 'bg-emerald-500' : 'bg-zinc-400'
               }`}
             />
-            <span className="truncate">{todayStatus.label}</span>
+            <span>{todayStatus.label}</span>
           </p>
         </div>
         {onOpenBio && (

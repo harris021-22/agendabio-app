@@ -85,13 +85,13 @@ export function PwaInstallBanner({
             <Smartphone className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-zinc-900">
-              Instalar app {mode === 'admin' ? 'da administradora' : 'do estúdio'}
+            <p className="text-sm font-semibold leading-snug text-zinc-900">
+              {mode === 'admin' ? 'Instalar app admin' : 'Instalar app'}
             </p>
-            <p className="truncate text-xs text-zinc-500">
+            <p className="text-xs leading-snug text-zinc-500">
               {mode === 'admin'
-                ? `Ícone direto no celular para gerenciar ${studioName}`
-                : `Acesso rápido na tela inicial para ${appLabel}`}
+                ? 'Atalho do painel no celular'
+                : 'Acesso rápido na tela inicial'}
             </p>
           </div>
         </div>
