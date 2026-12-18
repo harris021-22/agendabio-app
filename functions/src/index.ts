@@ -89,7 +89,9 @@ function buildStudioUrls(studio: StudioDoc): { publicUrl: string; adminUrl: stri
  * Valida disponibilidade via runTransaction, grava agendamento + atualiza disponibilidade/{YYYY-MM-DD}
  * e envia push para a administradora quando origem == 'app_cliente'.
  */
-export const criarAgendamento = onCall({ region: REGION }, async (request) => {
+export const criarAgendamento = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'É necessário estar autenticado para agendar.');
   }
@@ -296,7 +298,9 @@ export const criarAgendamento = onCall({ region: REGION }, async (request) => {
  * Verifica permissão (dona do studio ou dona do agendamento), libera slot via runTransaction
  * e envia push para a outra parte.
  */
-export const cancelarAgendamento = onCall({ region: REGION }, async (request) => {
+export const cancelarAgendamento = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Autenticação necessária.');
   }
@@ -427,7 +431,9 @@ export const cancelarAgendamento = onCall({ region: REGION }, async (request) =>
  * 3. bloquearHorarioAdmin (Callable)
  * Atualiza disponibilidade/{YYYY-MM-DD} para bloqueio de dia inteiro ou faixa horária.
  */
-export const bloquearHorarioAdmin = onCall({ region: REGION }, async (request) => {
+export const bloquearHorarioAdmin = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Autenticação necessária.');
   }

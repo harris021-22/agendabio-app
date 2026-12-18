@@ -1,4 +1,64 @@
+import { createSign } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+let cachedAccessToken: { token: string; expiresAt: number } | null = null;
+
+async function getServiceAccountAccessToken(): Promise<string | null> {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  if (cachedAccessToken && Date.now() < cachedAccessToken.expiresAt - 60_000) {
+    return cachedAccessToken.token;
+  }
+
+  try {
+    const sa = JSON.parse(raw) as {
+      client_email: string;
+      private_key: string;
+      token_uri?: string;
+    };
+    if (!sa.client_email || !sa.private_key) return null;
+
+    const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claim = Buffer.from(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: 'https://www.googleapis.com/auth/datastore',
+        aud: tokenUri,
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    ).toString('base64url');
+
+    const signingInput = `${header}.${claim}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    signer.end();
+    const signature = signer.sign(sa.private_key, 'base64url');
+    const assertion = `${signingInput}.${signature}`;
+
+    const resp = await fetch(tokenUri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }).toString(),
+    });
+    if (!resp.ok) return null;
+
+    const data = (await resp.json()) as { access_token?: string; expires_in?: number };
+    if (!data.access_token) return null;
+    cachedAccessToken = {
+      token: data.access_token,
+      expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
+    };
+    return data.access_token;
+  } catch {
+    return null;
+  }
+}
 
 interface StudioManifestInfo {
   nome: string;
@@ -37,9 +97,15 @@ async function queryStudioFromFirestore(
   };
 
   try {
+    const accessToken = await getServiceAccountAccessToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
     });
 
