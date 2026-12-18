@@ -22,6 +22,7 @@ interface PublicAppHomeTabProps {
   onStartBooking: () => void;
   onSelectServiceAndBook: (servicoId: string) => void;
   onOpenMyBookings: () => void;
+  onOpenBio?: () => void;
 }
 
 export function PublicAppHomeTab({
@@ -30,6 +31,7 @@ export function PublicAppHomeTab({
   onStartBooking,
   onSelectServiceAndBook,
   onOpenMyBookings,
+  onOpenBio,
 }: PublicAppHomeTabProps) {
   const { user } = useAuth();
   const { loadMeusAgendamentos } = useTenant();
@@ -96,6 +98,15 @@ export function PublicAppHomeTab({
             <span className="truncate">{todayStatus.label}</span>
           </p>
         </div>
+        {onOpenBio && (
+          <button
+            type="button"
+            onClick={onOpenBio}
+            className="transition-surface shrink-0 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+          >
+            Ver Bio
+          </button>
+        )}
       </header>
 
       {/* Banner principal de agendamento */}

@@ -83,13 +83,15 @@ export function PublicStudioApp() {
 
   return (
     <div className={surface === 'app' ? 'min-h-dvh pb-20' : 'min-h-dvh pb-6'}>
-      <TopModeSwitcher
-        activeView={surface === 'bio' ? 'bio' : 'book'}
-        onSelectBio={openBioSurface}
-        onSelectBook={() => openAppSurface('home')}
-        onSelectAdmin={() => navigate(adminHref)}
-        onCustomizeDemo={isDemo ? () => navigate(customizeHref) : undefined}
-      />
+      {isDemo && (
+        <TopModeSwitcher
+          activeView={surface === 'bio' ? 'bio' : 'book'}
+          onSelectBio={openBioSurface}
+          onSelectBook={() => openAppSurface('home')}
+          onSelectAdmin={() => navigate(adminHref)}
+          onCustomizeDemo={() => navigate(customizeHref)}
+        />
+      )}
 
       <main className="mx-auto w-full max-w-lg px-4 pt-5">
         {surface === 'bio' ? (
@@ -110,6 +112,7 @@ export function PublicStudioApp() {
                   setAppTab('book');
                 }}
                 onOpenMyBookings={() => setAppTab('mine')}
+                onOpenBio={!isDemo ? openBioSurface : undefined}
               />
             )}
 

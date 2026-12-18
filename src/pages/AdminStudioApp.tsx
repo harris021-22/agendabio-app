@@ -75,13 +75,15 @@ export function AdminStudioApp() {
   if (!user || user.uid !== studio.ownerId) {
     return (
       <div className="min-h-dvh">
-        <TopModeSwitcher
-          activeView="admin"
-          onSelectBio={() => navigate(buildPublicUrl('bio'))}
-          onSelectBook={() => navigate(buildPublicUrl('agendar'))}
-          onSelectAdmin={() => {}}
-          onCustomizeDemo={isDemo ? () => navigate(buildCustomizeUrl()) : undefined}
-        />
+        {isDemo && (
+          <TopModeSwitcher
+            activeView="admin"
+            onSelectBio={() => navigate(buildPublicUrl('bio'))}
+            onSelectBook={() => navigate(buildPublicUrl('agendar'))}
+            onSelectAdmin={() => {}}
+            onCustomizeDemo={() => navigate(buildCustomizeUrl())}
+          />
+        )}
         <AdminLoginGate studio={studio} isDemo={isDemo} />
       </div>
     );
@@ -89,13 +91,15 @@ export function AdminStudioApp() {
 
   return (
     <div className="min-h-dvh pb-20">
-      <TopModeSwitcher
-        activeView="admin"
-        onSelectBio={() => navigate(buildPublicUrl('bio'))}
-        onSelectBook={() => navigate(buildPublicUrl('agendar'))}
-        onSelectAdmin={() => {}}
-        onCustomizeDemo={isDemo ? () => navigate(buildCustomizeUrl()) : undefined}
-      />
+      {isDemo && (
+        <TopModeSwitcher
+          activeView="admin"
+          onSelectBio={() => navigate(buildPublicUrl('bio'))}
+          onSelectBook={() => navigate(buildPublicUrl('agendar'))}
+          onSelectAdmin={() => {}}
+          onCustomizeDemo={() => navigate(buildCustomizeUrl())}
+        />
+      )}
 
       <header className="border-b border-zinc-200 bg-white/90">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">

@@ -53,6 +53,14 @@ describe('tenant resolver priority', () => {
   });
 
   it('resolves landing page on main domain root', () => {
+    expect(parseTenantLocation('agendabio.app.br', '/', '')).toEqual({
+      kind: 'landing',
+    });
+    expect(parseTenantLocation('www.agendabio.app.br', '/studiogabrielacordeiro', '')).toEqual({
+      kind: 'slug',
+      slug: 'studiogabrielacordeiro',
+      mode: 'public',
+    });
     expect(parseTenantLocation('agendanabio.app.br', '/', '')).toEqual({
       kind: 'landing',
     });

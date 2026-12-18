@@ -135,20 +135,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const appName = mode === 'admin' ? `Admin - ${info.nome}` : info.nome;
   const shortName = appName.length > 16 ? `${appName.slice(0, 15)}…` : appName;
 
-  const icons = [
-    {
-      src: '/icons/icon-192.png',
-      sizes: '192x192',
-      type: 'image/png',
-      purpose: 'any maskable',
-    },
-    {
-      src: '/icons/icon-512.png',
-      sizes: '512x512',
-      type: 'image/png',
-      purpose: 'any maskable',
-    },
-  ];
+  const hasCustomLogo = Boolean(
+    info.logoUrl && (info.logoUrl.startsWith('/') || info.logoUrl.startsWith('https://'))
+  );
+
+  const icons = hasCustomLogo && info.logoUrl
+    ? [
+        {
+          src: info.logoUrl.endsWith('/logo.png')
+            ? info.logoUrl.replace(/\/logo\.png$/, '/icon-192.png')
+            : info.logoUrl,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: info.logoUrl,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ]
+    : [
+        {
+          src: '/icons/icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: '/icons/icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ];
 
   const manifest = {
     id: manifestId,

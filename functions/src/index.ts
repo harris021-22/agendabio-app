@@ -57,9 +57,10 @@ function buildStudioUrls(studio: StudioDoc): { publicUrl: string; adminUrl: stri
       adminUrl: `https://${studio.dominioProprio}/admin`,
     };
   }
+  const baseDomain = process.env.APP_PUBLIC_DOMAIN || 'agendabio.app.br';
   return {
-    publicUrl: `https://agendanabio.app.br/${studio.slug}`,
-    adminUrl: `https://agendanabio.app.br/${studio.slug}/admin`,
+    publicUrl: `https://${baseDomain}/${studio.slug}`,
+    adminUrl: `https://${baseDomain}/${studio.slug}/admin`,
   };
 }
 

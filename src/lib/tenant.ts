@@ -12,7 +12,11 @@ export function parseHexParam(val: string | null): string | undefined {
   return undefined;
 }
 
-const DEFAULT_MAIN_DOMAINS = ['agendanabio.app.br', 'bio.hrwebdesign.com.br'];
+const DEFAULT_MAIN_DOMAINS = [
+  'agendabio.app.br',
+  'agendanabio.app.br',
+  'bio.hrwebdesign.com.br',
+];
 
 const CONFIGURED_MAIN_DOMAINS = (import.meta.env?.VITE_APP_MAIN_DOMAIN || '')
   .split(',')

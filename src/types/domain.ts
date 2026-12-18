@@ -40,6 +40,7 @@ export interface Studio {
   fotoCapaUrl?: string;
   cores: StudioCores;
   linksBio: LinkBio[];
+  regras?: string[];
   expediente: Expediente;
   intervaloGradeMinutos: number;
   adminFcmTokens: string[];
@@ -48,6 +49,7 @@ export interface Studio {
 export interface Servico {
   id: string;
   nome: string;
+  descricao?: string;
   preco: number;
   duracaoMinutos: number;
   ativo: boolean;
