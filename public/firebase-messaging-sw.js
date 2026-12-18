@@ -2,6 +2,15 @@
 importScripts('https://www.gstatic.com/firebasejs/11.4.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/11.4.0/firebase-messaging-compat.js');
 
+// Garante ativação imediata ao atualizar o Service Worker de notificações
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 const params = new URL(self.location.href).searchParams;
 const apiKey = params.get('apiKey');
 const projectId = params.get('projectId');
@@ -32,7 +41,6 @@ if (apiKey && projectId && appId && messagingSenderId) {
     return self.registration.showNotification(title, {
       body,
       icon,
-      badge: icon,
       tag,
       renotify: true,
       data: { url: targetUrl },

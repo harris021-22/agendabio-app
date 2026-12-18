@@ -59,6 +59,96 @@ if (isFirebaseConfigured) {
 
 export { app, appCheck, auth, db, functions, googleProvider };
 
+const FCM_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
+const FCM_SW_VERSION = '3';
+
+function buildMessagingSwUrl(): string {
+  const swParams = new URLSearchParams({
+    apiKey: firebaseConfig.apiKey,
+    authDomain: firebaseConfig.authDomain,
+    projectId: firebaseConfig.projectId,
+    storageBucket: firebaseConfig.storageBucket,
+    messagingSenderId: firebaseConfig.messagingSenderId,
+    appId: firebaseConfig.appId,
+    swv: FCM_SW_VERSION,
+  });
+  return `/firebase-messaging-sw.js?${swParams.toString()}`;
+}
+
+async function waitForServiceWorkerActive(registration: ServiceWorkerRegistration): Promise<void> {
+  if (registration.active && !registration.installing && !registration.waiting) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const sw = registration.installing || registration.waiting;
+    if (!sw) {
+      resolve();
+      return;
+    }
+    const timer = window.setTimeout(resolve, 4000);
+    sw.addEventListener('statechange', () => {
+      if (sw.state === 'activated' || sw.state === 'redundant') {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+}
+
+async function registerMessagingServiceWorker(): Promise<ServiceWorkerRegistration> {
+  // Remove registros antigos do firebase-messaging-sw.js fora do escopo isolado
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(
+      regs
+        .filter((reg) => {
+          const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+          return (
+            scriptUrl.includes('firebase-messaging-sw.js') &&
+            !reg.scope.includes(FCM_SW_SCOPE)
+          );
+        })
+        .map((reg) => reg.unregister().catch(() => false))
+    );
+  } catch {
+    // Ignora caso o navegador restrinja leitura de registros
+  }
+
+  const registration = await navigator.serviceWorker.register(buildMessagingSwUrl(), {
+    scope: FCM_SW_SCOPE,
+  });
+
+  await registration.update().catch(() => undefined);
+  await waitForServiceWorkerActive(registration);
+  return registration;
+}
+
+/**
+ * Atualiza silenciosamente o Service Worker do FCM em aparelhos que já deram permissão,
+ * garantindo que correções de ícone/notificação cheguem sem exigir novo clique.
+ */
+export async function refreshMessagingServiceWorkerIfGranted(): Promise<string | null> {
+  if (!isFirebaseConfigured || !app) return null;
+  if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  if (Notification.permission !== 'granted') return null;
+
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+  if (!vapidKey) return null;
+
+  const supported = await isSupported().catch(() => false);
+  if (!supported) return null;
+
+  try {
+    const registration = await registerMessagingServiceWorker();
+    const messaging = getMessaging(app);
+    return (await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration })) || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Solicita permissão de notificações e obtém token FCM via Service Worker dedicado.
  */
@@ -106,36 +196,7 @@ export async function requestFcmToken(): Promise<{
   }
 
   try {
-    const swParams = new URLSearchParams({
-      apiKey: firebaseConfig.apiKey,
-      authDomain: firebaseConfig.authDomain,
-      projectId: firebaseConfig.projectId,
-      storageBucket: firebaseConfig.storageBucket,
-      messagingSenderId: firebaseConfig.messagingSenderId,
-      appId: firebaseConfig.appId,
-    });
-
-    const swUrl = `/firebase-messaging-sw.js?${swParams.toString()}`;
-    const registration = await navigator.serviceWorker.register(swUrl, {
-      scope: '/firebase-cloud-messaging-push-scope',
-    });
-
-    // Aguarda este Service Worker específico ativar (sem confundir com /sw.js ou /sw-admin.js)
-    if (!registration.active) {
-      await new Promise<void>((resolve) => {
-        const sw = registration.installing || registration.waiting;
-        if (!sw) {
-          resolve();
-          return;
-        }
-        sw.addEventListener('statechange', () => {
-          if (sw.state === 'activated' || sw.state === 'redundant') {
-            resolve();
-          }
-        });
-      });
-    }
-
+    const registration = await registerMessagingServiceWorker();
     const messaging = getMessaging(app);
     const token = await getToken(messaging, {
       vapidKey,

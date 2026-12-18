@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, Loader2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTenant } from '../context/TenantContext';
-import { requestFcmToken } from '../lib/firebase';
+import { refreshMessagingServiceWorkerIfGranted, requestFcmToken } from '../lib/firebase';
 import type { AppMode, Studio } from '../types/domain';
 import { AuthModal } from './public/AuthModal';
 
@@ -15,7 +15,7 @@ interface PushNotificationBannerProps {
 }
 
 function getSyncKey(studioId: string, mode: AppMode, uid?: string): string {
-  return `agendabio_push_v2_${studioId}_${mode}_${uid || 'anon'}`;
+  return `agendabio_push_v3_${studioId}_${mode}_${uid || 'anon'}`;
 }
 
 export function PushNotificationBanner({
@@ -32,6 +32,7 @@ export function PushNotificationBanner({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const refreshedKeyRef = useRef<string | null>(null);
 
   const browserPermission =
     typeof window !== 'undefined' && 'Notification' in window
@@ -48,8 +49,27 @@ export function PushNotificationBanner({
       if (synced === '1') {
         setStatus('enabled');
       }
+      if (!isDemo && user) {
+        const refreshKey = getSyncKey(studio.id, mode, user.uid);
+        if (refreshedKeyRef.current === refreshKey) return;
+        refreshedKeyRef.current = refreshKey;
+        let cancelled = false;
+        void refreshMessagingServiceWorkerIfGranted().then(async (freshToken) => {
+          if (cancelled || !freshToken) return;
+          if (mode === 'admin') {
+            await salvarAdminFcmToken(freshToken).catch(() => undefined);
+          } else {
+            await saveUserFcmToken(freshToken).catch(() => undefined);
+          }
+          window.localStorage.setItem(refreshKey, '1');
+          if (!cancelled) setStatus('enabled');
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
     }
-  }, [browserPermission, studio.id, mode, user?.uid]);
+  }, [browserPermission, isDemo, studio.id, mode, user, salvarAdminFcmToken, saveUserFcmToken]);
 
   if (dismissed) return null;
   if (hideWhenEnabled && status === 'enabled') return null;
