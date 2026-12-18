@@ -50,6 +50,26 @@ interface DisponibilidadeDoc {
   ocupados: Array<{ agendamentoId: string; inicio: string; fim: string }>;
 }
 
+const SUPER_ADMIN_EMAIL = 'andrew.g.h.agh@gmail.com';
+
+function isSuperAdminToken(token?: Record<string, unknown>): boolean {
+  if (!token) return false;
+  if (token.superAdmin === true) return true;
+  return (
+    typeof token.email === 'string' &&
+    token.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL &&
+    token.email_verified === true
+  );
+}
+
+function isStudioAdmin(
+  studio: StudioDoc,
+  uid: string,
+  token?: Record<string, unknown>
+): boolean {
+  return studio.ownerId === uid || isSuperAdminToken(token);
+}
+
 function buildStudioUrls(studio: StudioDoc): { publicUrl: string; adminUrl: string } {
   if (studio.dominioProprio) {
     return {
@@ -115,7 +135,10 @@ export const criarAgendamento = onCall({ region: REGION }, async (request) => {
   const studio = studioSnap.data() as StudioDoc;
   const resolvedOrigem = origem === 'encaixe_admin' ? 'encaixe_admin' : 'app_cliente';
 
-  if (resolvedOrigem === 'encaixe_admin' && studio.ownerId !== uid) {
+  if (
+    resolvedOrigem === 'encaixe_admin' &&
+    !isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>)
+  ) {
     throw new HttpsError('permission-denied', 'Apenas a administradora pode fazer encaixe manual.');
   }
 
@@ -295,7 +318,7 @@ export const cancelarAgendamento = onCall({ region: REGION }, async (request) =>
     throw new HttpsError('not-found', 'Estúdio não encontrado.');
   }
   const studio = studioSnap.data() as StudioDoc;
-  const isAdmin = studio.ownerId === uid;
+  const isAdmin = isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>);
 
   const agRef = db.doc(`studios/${studioId}/agendamentos/${agendamentoId}`);
 
@@ -443,7 +466,7 @@ export const bloquearHorarioAdmin = onCall({ region: REGION }, async (request) =
     throw new HttpsError('not-found', 'Estúdio não encontrado.');
   }
   const studio = studioSnap.data() as StudioDoc;
-  if (studio.ownerId !== uid) {
+  if (!isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>)) {
     throw new HttpsError('permission-denied', 'Apenas a administradora pode bloquear horários.');
   }
 

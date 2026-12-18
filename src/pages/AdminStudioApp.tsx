@@ -17,6 +17,7 @@ import { AdminServicosTab } from '../components/admin/AdminServicosTab';
 import { useAuth } from '../context/AuthContext';
 import { useTenant } from '../context/TenantContext';
 import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
+import { canManageStudio } from '../lib/adminAccess';
 
 type AdminTab = 'agenda' | 'servicos' | 'horarios' | 'config';
 
@@ -72,7 +73,7 @@ export function AdminStudioApp() {
     );
   }
 
-  if (!user || user.uid !== studio.ownerId) {
+  if (!canManageStudio(user, studio.ownerId)) {
     return (
       <div className="min-h-dvh">
         {isDemo && (

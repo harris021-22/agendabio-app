@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Loader2, Lock, LogOut, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { canManageStudio } from '../../lib/adminAccess';
 import { StudioAvatar } from '../StudioAvatar';
 import type { Studio } from '../../types/domain';
 
@@ -27,8 +28,8 @@ export function AdminLoginGate({ studio, isDemo }: AdminLoginGateProps) {
     );
   }
 
-  // Já autenticada, mas o UID não corresponde ao ownerId do estúdio
-  if (user && user.uid !== studio.ownerId) {
+  // Já autenticada, mas o UID não corresponde ao ownerId do estúdio nem é super-admin
+  if (user && !canManageStudio(user, studio.ownerId)) {
     return (
       <div className="flex min-h-dvh items-center justify-center px-4 py-8">
         <div className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-6 text-center shadow-xs">

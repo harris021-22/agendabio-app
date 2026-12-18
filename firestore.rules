@@ -6,9 +6,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.superAdmin == true ||
+        (
+          request.auth.token.email == 'andrew.g.h.agh@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
     function isStudioOwner(studioId) {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/studios/$(studioId)).data.ownerId == request.auth.uid;
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        get(/databases/$(database)/documents/studios/$(studioId)).data.ownerId == request.auth.uid
+      );
     }
 
     // Perfis de usuárias/clientes (acesso exclusivo ao próprio UID)
