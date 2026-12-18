@@ -12,13 +12,29 @@ import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
 type PublicSurface = 'bio' | 'app';
 type BookingAppTab = 'home' | 'book' | 'mine';
 
+function isStandaloneApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    Boolean(nav.standalone)
+  );
+}
+
 export function PublicStudioApp() {
   const { resolution, studio, servicos, loading, error, isDemo, basePath } = useTenant();
   const location = useLocation();
   const navigate = useNavigate();
 
+  const abaParam = new URLSearchParams(location.search).get('aba');
   const initialSurface: PublicSurface =
-    new URLSearchParams(location.search).get('aba') === 'agendar' ? 'app' : 'bio';
+    abaParam === 'agendar'
+      ? 'app'
+      : abaParam === 'bio'
+        ? 'bio'
+        : isStandaloneApp()
+          ? 'app'
+          : 'bio';
 
   const [surface, setSurface] = useState<PublicSurface>(initialSurface);
   const [appTab, setAppTab] = useState<BookingAppTab>('home');

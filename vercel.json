@@ -13,6 +13,14 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/:slug([a-zA-Z0-9_-]+)/admin",
+      "destination": "/api/og-page?slug=:slug&mode=admin"
+    },
+    {
+      "source": "/:slug([a-zA-Z0-9_-]+)",
+      "destination": "/api/og-page?slug=:slug"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

@@ -39,5 +39,15 @@ export function useDynamicPwaMeta(
     if (appleTitle) {
       appleTitle.content = appTitle;
     }
+
+    const iconHref = studio?.logoUrl?.trim() || '/icons/icon-192.png';
+    const favicon = document.getElementById('dynamic-favicon') as HTMLLinkElement | null;
+    if (favicon) {
+      favicon.href = iconHref;
+    }
+    const appleIcon = document.getElementById('dynamic-apple-icon') as HTMLLinkElement | null;
+    if (appleIcon) {
+      appleIcon.href = iconHref;
+    }
   }, [resolution, studio, mode, location.search]);
 }
