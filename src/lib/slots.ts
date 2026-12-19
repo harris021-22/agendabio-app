@@ -42,18 +42,50 @@ export function getDayOfWeekKey(dateStr: string): DiaSemanaKey {
   return String(dt.getUTCDay()) as DiaSemanaKey;
 }
 
+export const DEFAULT_DIAS_ANTECEDENCIA = 30;
+export const DIAS_ANTECEDENCIA_OPTIONS = [15, 30, 45, 60, 90] as const;
+
+export function normalizeDiasAntecedencia(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_DIAS_ANTECEDENCIA;
+  }
+  const rounded = Math.round(value);
+  if (rounded < 1) return DEFAULT_DIAS_ANTECEDENCIA;
+  return Math.min(rounded, 180);
+}
+
+export function addDaysBrtISO(baseDateStr: string, daysToAdd: number): string {
+  const baseMs = new Date(`${baseDateStr}T12:00:00-03:00`).getTime();
+  const target = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000);
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(target.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatDatePtShort(dateStr: string): string {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
 export interface DayOption {
   dateStr: string;
+  weekdayKey: DiaSemanaKey;
   weekdayShort: string;
   dayNumber: string;
   monthShort: string;
+  monthKey: string;
   isToday: boolean;
 }
 
 const WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
-export function getNextDaysBrt(count = 14, referenceDate: Date = new Date()): DayOption[] {
+export function getNextDaysBrt(
+  count = DEFAULT_DIAS_ANTECEDENCIA,
+  referenceDate: Date = new Date()
+): DayOption[] {
   const baseBrtMs = referenceDate.getTime() - 3 * 60 * 60 * 1000;
   const result: DayOption[] = [];
 
@@ -63,13 +95,16 @@ export function getNextDaysBrt(count = 14, referenceDate: Date = new Date()): Da
     const m = dt.getUTCMonth();
     const d = dt.getUTCDate();
     const weekday = dt.getUTCDay();
-    const dateStr = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const monthStr = String(m + 1).padStart(2, '0');
+    const dateStr = `${y}-${monthStr}-${String(d).padStart(2, '0')}`;
 
     result.push({
       dateStr,
+      weekdayKey: String(weekday) as DiaSemanaKey,
       weekdayShort: WEEKDAYS_PT[weekday],
       dayNumber: String(d).padStart(2, '0'),
       monthShort: MONTHS_PT[m],
+      monthKey: `${y}-${monthStr}`,
       isToday: i === 0,
     });
   }

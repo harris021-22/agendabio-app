@@ -4,11 +4,13 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { sendPushAndCleanTokens } from './fcm';
 import {
+  addDaysBrtISO,
   brtDateTimeToTimestamp,
   getDayOfWeekKeyBrt,
   getTodayBrtISO,
   hasTimeOverlap,
   minutesToTime,
+  normalizeDiasAntecedencia,
   timeToMinutes,
 } from './timeUtils';
 
@@ -34,6 +36,7 @@ interface StudioDoc {
   ownerId: string;
   logoUrl?: string;
   expediente: Record<string, ExpedienteDia>;
+  diasAntecedencia?: number;
   adminFcmTokens?: string[];
 }
 
@@ -170,6 +173,19 @@ export const criarAgendamento = onCall(
     !isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>)
   ) {
     throw new HttpsError('permission-denied', 'Apenas a administradora pode fazer encaixe manual.');
+  }
+
+  // Valida janela máxima de antecedência somente para clientes (0 leituras extras)
+  if (resolvedOrigem === 'app_cliente') {
+    const todayBrt = getTodayBrtISO();
+    if (data < todayBrt) {
+      throw new HttpsError('failed-precondition', 'Não é possível agendar em datas passadas.');
+    }
+    const maxDias = normalizeDiasAntecedencia(studio.diasAntecedencia);
+    const maxDateBrt = addDaysBrtISO(todayBrt, maxDias - 1);
+    if (data > maxDateBrt) {
+      throw new HttpsError('failed-precondition', 'Esta data ainda não está aberta para agendamentos.');
+    }
   }
 
   // Carrega os serviços selecionados

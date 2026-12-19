@@ -18,7 +18,13 @@ import {
   formatWhatsappMask,
   normalizeWhatsappDigits,
 } from '../../lib/formatters';
-import { calcularHorariosDisponiveis, getNextDaysBrt, minutesToTime, timeToMinutes } from '../../lib/slots';
+import {
+  calcularHorariosDisponiveis,
+  getNextDaysBrt,
+  minutesToTime,
+  normalizeDiasAntecedencia,
+  timeToMinutes,
+} from '../../lib/slots';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import { AuthModal } from './AuthModal';
 import type { DisponibilidadeDia, Servico, Studio, UsuarioProfile } from '../../types/domain';
@@ -46,7 +52,25 @@ export function PublicBookingTab({
   const { subscribeDisponibilidade, criarAgendamento } = useTenant();
 
   const activeServicos = useMemo(() => servicos.filter((s) => s.ativo), [servicos]);
-  const dayOptions = useMemo(() => getNextDaysBrt(14), []);
+  const diasAntecedencia = normalizeDiasAntecedencia(studio.diasAntecedencia);
+  // Filtra dias fechados em memória (studio.expediente já está carregado): 0 leituras extras
+  const dayOptions = useMemo(() => {
+    const allDays = getNextDaysBrt(diasAntecedencia);
+    const openDays = allDays.filter((d) => studio.expediente[d.weekdayKey]?.ativo);
+    return openDays.length > 0 ? openDays : allDays;
+  }, [diasAntecedencia, studio.expediente]);
+
+  const monthOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const months: Array<{ key: string; label: string }> = [];
+    for (const day of dayOptions) {
+      if (!seen.has(day.monthKey)) {
+        seen.add(day.monthKey);
+        months.push({ key: day.monthKey, label: day.monthShort });
+      }
+    }
+    return months;
+  }, [dayOptions]);
 
   const [step, setStep] = useState<BookingStep>('services');
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
@@ -61,9 +85,36 @@ export function PublicBookingTab({
     }
   }, [preselectedServiceId, onClearPreselection]);
   const [selectedDate, setSelectedDate] = useState<string>(dayOptions[0]?.dateStr || '');
+  const [activeMonth, setActiveMonth] = useState<string>(dayOptions[0]?.monthKey || '');
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeDia | null>(null);
   const [loadingSlots, setLoadingSlots] = useState<boolean>(false);
+
+  const effectiveMonthKey = monthOptions.some((m) => m.key === activeMonth)
+    ? activeMonth
+    : monthOptions[0]?.key || '';
+  const visibleDays = useMemo(() => {
+    if (monthOptions.length <= 1) return dayOptions;
+    return dayOptions.filter((d) => d.monthKey === effectiveMonthKey);
+  }, [dayOptions, monthOptions, effectiveMonthKey]);
+  const isBrowsingOtherMonth =
+    monthOptions.length > 1 &&
+    Boolean(selectedDate) &&
+    selectedDate.slice(0, 7) !== effectiveMonthKey;
+  const activeMonthLabel =
+    monthOptions.find((m) => m.key === effectiveMonthKey)?.label || '';
+
+  // Mantém a data e o mês válidos se a administradora alterar expediente/antecedência
+  useEffect(() => {
+    if (dayOptions.length === 0) return;
+    if (selectedDate && !dayOptions.some((d) => d.dateStr === selectedDate)) {
+      setSelectedDate(dayOptions[0].dateStr);
+      setActiveMonth(dayOptions[0].monthKey);
+      setSelectedTime('');
+    } else if (!monthOptions.some((m) => m.key === activeMonth)) {
+      setActiveMonth(dayOptions[0].monthKey);
+    }
+  }, [dayOptions, monthOptions, selectedDate, activeMonth]);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [whatsappInput, setWhatsappInput] = useState('');
@@ -382,9 +433,33 @@ export function PublicBookingTab({
 
       {/* Passo 2: Data + Grade de horários ao vivo */}
       {step === 'datetime' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {monthOptions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {monthOptions.map((month) => {
+                const isActiveMonth =
+                  month.key === (monthOptions.some((m) => m.key === activeMonth) ? activeMonth : monthOptions[0]?.key);
+                return (
+                  <button
+                    key={month.key}
+                    type="button"
+                    onClick={() => setActiveMonth(month.key)}
+                    className="transition-surface rounded-full border px-3.5 py-1.5 text-xs font-semibold"
+                    style={{
+                      borderColor: isActiveMonth ? 'var(--studio-primary)' : '#e4e4e7',
+                      backgroundColor: isActiveMonth ? 'var(--studio-secondary)' : '#ffffff',
+                      color: isActiveMonth ? 'var(--studio-primary)' : '#52525b',
+                    }}
+                  >
+                    {month.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-            {dayOptions.map((day) => {
+            {visibleDays.map((day) => {
               const active = day.dateStr === selectedDate;
               return (
                 <button
@@ -392,6 +467,7 @@ export function PublicBookingTab({
                   type="button"
                   onClick={() => {
                     setSelectedDate(day.dateStr);
+                    setActiveMonth(day.monthKey);
                     setSelectedTime('');
                   }}
                   className="transition-surface flex min-w-[68px] shrink-0 flex-col items-center rounded-2xl border px-3 py-2.5 text-center"
@@ -415,10 +491,18 @@ export function PublicBookingTab({
 
           <div className="rounded-3xl border border-zinc-200 bg-white p-4">
             <p className="mb-3 text-sm font-semibold capitalize text-zinc-900">
-              {formatDatePtLong(selectedDate)}
+              {isBrowsingOtherMonth
+                ? `Escolha um dia em ${activeMonthLabel}`
+                : selectedDate
+                  ? formatDatePtLong(selectedDate)
+                  : 'Escolha uma data acima'}
             </p>
 
-            {loadingSlots ? (
+            {isBrowsingOtherMonth ? (
+              <div className="rounded-2xl bg-zinc-50 p-5 text-center text-sm text-zinc-600">
+                Toque em um dia acima para carregar os horários livres.
+              </div>
+            ) : loadingSlots ? (
               <div className="flex items-center justify-center py-8 text-sm text-zinc-500">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 Carregando horários livres...
@@ -558,7 +642,7 @@ export function PublicBookingTab({
             {step === 'datetime' && (
               <button
                 type="button"
-                disabled={!selectedTime}
+                disabled={!selectedTime || isBrowsingOtherMonth}
                 onClick={() => setStep('confirm')}
                 className="transition-surface shrink-0 rounded-2xl px-5 py-3 text-sm font-semibold disabled:opacity-40"
                 style={{

@@ -39,6 +39,26 @@ export function getTodayBrtISO(referenceDate: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export const DEFAULT_DIAS_ANTECEDENCIA = 30;
+
+export function normalizeDiasAntecedencia(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_DIAS_ANTECEDENCIA;
+  }
+  const rounded = Math.round(value);
+  if (rounded < 1) return DEFAULT_DIAS_ANTECEDENCIA;
+  return Math.min(rounded, 180);
+}
+
+export function addDaysBrtISO(baseDateStr: string, daysToAdd: number): string {
+  const baseMs = new Date(`${baseDateStr}T12:00:00-03:00`).getTime();
+  const target = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000);
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(target.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function brtDateTimeToTimestamp(dateStr: string, hhmm: string): Timestamp {
   const dt = new Date(`${dateStr}T${hhmm}:00-03:00`);
   return Timestamp.fromDate(dt);

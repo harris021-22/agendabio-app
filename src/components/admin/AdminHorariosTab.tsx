@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { CalendarOff, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
-import { getTodayBrtISO } from '../../lib/slots';
+import {
+  addDaysBrtISO,
+  DIAS_ANTECEDENCIA_OPTIONS,
+  formatDatePtShort,
+  getTodayBrtISO,
+  normalizeDiasAntecedencia,
+} from '../../lib/slots';
 import type { DiaSemanaKey, DisponibilidadeDia, Expediente, Studio } from '../../types/domain';
 
 interface AdminHorariosTabProps {
@@ -35,13 +41,17 @@ export function AdminHorariosTab({ studio }: AdminHorariosTabProps) {
 
   const [expediente, setExpediente] = useState<Expediente>(studio.expediente);
   const [intervalo, setIntervalo] = useState<number>(studio.intervaloGradeMinutos || 30);
+  const [diasAntecedencia, setDiasAntecedencia] = useState<number>(() =>
+    normalizeDiasAntecedencia(studio.diasAntecedencia)
+  );
   const [savingExp, setSavingExp] = useState(false);
   const [expSavedMsg, setExpSavedMsg] = useState(false);
 
   useEffect(() => {
     setExpediente(studio.expediente);
     setIntervalo(studio.intervaloGradeMinutos || 30);
-  }, [studio.expediente, studio.intervaloGradeMinutos]);
+    setDiasAntecedencia(normalizeDiasAntecedencia(studio.diasAntecedencia));
+  }, [studio.expediente, studio.intervaloGradeMinutos, studio.diasAntecedencia]);
 
   useEffect(() => {
     const unsub = subscribeDisponibilidade(blockDate, (data) => {
@@ -90,6 +100,7 @@ export function AdminHorariosTab({ studio }: AdminHorariosTabProps) {
       await atualizarStudio({
         expediente,
         intervaloGradeMinutos: intervalo,
+        diasAntecedencia,
       });
       setExpSavedMsg(true);
     } finally {
@@ -228,6 +239,36 @@ export function AdminHorariosTab({ studio }: AdminHorariosTabProps) {
             <option value={15}>A cada 15 min</option>
             <option value={30}>A cada 30 min</option>
             <option value={60}>A cada 60 min</option>
+          </select>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+          <div className="min-w-0">
+            <label
+              htmlFor="dias-antecedencia"
+              className="block text-sm font-semibold text-zinc-900"
+            >
+              Antecedência da agenda
+            </label>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Hoje libera agendamentos até{' '}
+              <strong className="tabular-nums text-zinc-700">
+                {formatDatePtShort(addDaysBrtISO(getTodayBrtISO(), diasAntecedencia - 1))}
+              </strong>
+              .
+            </p>
+          </div>
+          <select
+            id="dias-antecedencia"
+            value={diasAntecedencia}
+            onChange={(e) => setDiasAntecedencia(Number(e.target.value))}
+            className="shrink-0 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900"
+          >
+            {DIAS_ANTECEDENCIA_OPTIONS.map((dias) => (
+              <option key={dias} value={dias}>
+                {dias} dias{dias === 30 ? ' (padrão)' : ''}
+              </option>
+            ))}
           </select>
         </div>
 

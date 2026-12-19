@@ -43,6 +43,8 @@ export interface Studio {
   regras?: string[];
   expediente: Expediente;
   intervaloGradeMinutos: number;
+  /** Quantos dias à frente (incluindo hoje) a cliente pode agendar. Padrão: 30 */
+  diasAntecedencia?: number;
   adminFcmTokens: string[];
 }
 

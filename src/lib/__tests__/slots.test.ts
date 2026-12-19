@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addDaysBrtISO,
   calcularHorariosDisponiveis,
+  formatDatePtShort,
+  getNextDaysBrt,
   hasTimeOverlap,
   minutesToTime,
+  normalizeDiasAntecedencia,
   timeToMinutes,
 } from '../slots';
 import type { DisponibilidadeDia, Expediente } from '../../types/domain';
@@ -87,5 +91,25 @@ describe('slots engine', () => {
 
     // 13:20 + 15 = 13:35 -> primeiro slot elegível é 14:00
     expect(slots[0]).toBe('14:00');
+  });
+
+  it('normalizes configurable booking advance days and generates dates across months', () => {
+    expect(normalizeDiasAntecedencia(undefined)).toBe(30);
+    expect(normalizeDiasAntecedencia(0)).toBe(30);
+    expect(normalizeDiasAntecedencia(45)).toBe(45);
+    expect(normalizeDiasAntecedencia(500)).toBe(180);
+
+    // 2026-12-18 15:00 BRT = 18:00 UTC
+    const refDate = new Date('2026-12-18T18:00:00Z');
+    const days30 = getNextDaysBrt(normalizeDiasAntecedencia(undefined), refDate);
+    expect(days30).toHaveLength(30);
+    expect(days30[0].dateStr).toBe('2026-12-18');
+    expect(days30[0].monthKey).toBe('2026-12');
+    expect(days30[29].dateStr).toBe('2027-01-16');
+
+    const days45 = getNextDaysBrt(45, refDate);
+    expect(days45[44].dateStr).toBe('2027-01-31');
+    expect(addDaysBrtISO('2026-12-18', 44)).toBe('2027-01-31');
+    expect(formatDatePtShort('2027-01-31')).toBe('31/01/2027');
   });
 });
