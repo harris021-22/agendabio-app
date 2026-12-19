@@ -25,25 +25,56 @@ import {
   normalizeDiasAntecedencia,
   timeToMinutes,
 } from '../../lib/slots';
+import type { BookingStep } from '../../lib/navigationState';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import { AuthModal } from './AuthModal';
 import type { DisponibilidadeDia, Servico, Studio, UsuarioProfile } from '../../types/domain';
+
+interface BookingDraft {
+  selectedIds: string[];
+  selectedDate: string;
+  selectedTime: string;
+}
+
+function getDraftKey(studioId: string): string {
+  return `agendabio_booking_draft_${studioId}`;
+}
+
+function readBookingDraft(studioId: string): BookingDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(getDraftKey(studioId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<BookingDraft>;
+    return {
+      selectedIds: Array.isArray(parsed.selectedIds) ? parsed.selectedIds : [],
+      selectedDate: typeof parsed.selectedDate === 'string' ? parsed.selectedDate : '',
+      selectedTime: typeof parsed.selectedTime === 'string' ? parsed.selectedTime : '',
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface PublicBookingTabProps {
   studio: Studio;
   servicos: Servico[];
   isDemo: boolean;
+  step: BookingStep;
+  onChangeStep: (nextStep: BookingStep, options?: { replace?: boolean }) => void;
+  onStepBack: () => void;
   preselectedServiceId?: string | null;
   onClearPreselection?: () => void;
-  onGoToMyBookings: () => void;
+  onGoToMyBookings: (replace?: boolean) => void;
 }
-
-type BookingStep = 'services' | 'datetime' | 'confirm' | 'success';
 
 export function PublicBookingTab({
   studio,
   servicos,
   isDemo,
+  step,
+  onChangeStep,
+  onStepBack,
   preselectedServiceId,
   onClearPreselection,
   onGoToMyBookings,
@@ -72,23 +103,51 @@ export function PublicBookingTab({
     return months;
   }, [dayOptions]);
 
-  const [step, setStep] = useState<BookingStep>('services');
-  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    preselectedServiceId ? [preselectedServiceId] : []
-  );
+  const initialDraft = useMemo(() => readBookingDraft(studio.id), [studio.id]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    if (preselectedServiceId) return [preselectedServiceId];
+    return initialDraft?.selectedIds || [];
+  });
 
   useEffect(() => {
     if (preselectedServiceId) {
       setSelectedIds([preselectedServiceId]);
-      setStep('datetime');
+      onChangeStep('datetime', { replace: true });
       onClearPreselection?.();
     }
-  }, [preselectedServiceId, onClearPreselection]);
-  const [selectedDate, setSelectedDate] = useState<string>(dayOptions[0]?.dateStr || '');
-  const [activeMonth, setActiveMonth] = useState<string>(dayOptions[0]?.monthKey || '');
-  const [selectedTime, setSelectedTime] = useState<string>('');
+  }, [preselectedServiceId, onChangeStep, onClearPreselection]);
+
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    if (
+      initialDraft?.selectedDate &&
+      dayOptions.some((d) => d.dateStr === initialDraft.selectedDate)
+    ) {
+      return initialDraft.selectedDate;
+    }
+    return dayOptions[0]?.dateStr || '';
+  });
+  const [activeMonth, setActiveMonth] = useState<string>(() => {
+    const initialDate =
+      initialDraft?.selectedDate &&
+      dayOptions.some((d) => d.dateStr === initialDraft.selectedDate)
+        ? initialDraft.selectedDate
+        : dayOptions[0]?.dateStr || '';
+    return initialDate ? initialDate.slice(0, 7) : dayOptions[0]?.monthKey || '';
+  });
+  const [selectedTime, setSelectedTime] = useState<string>(() => initialDraft?.selectedTime || '');
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeDia | null>(null);
   const [loadingSlots, setLoadingSlots] = useState<boolean>(false);
+
+  // Salva rascunho na sessão para manter a mesma tela e seleções ao recarregar
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: BookingDraft = { selectedIds, selectedDate, selectedTime };
+      window.sessionStorage.setItem(getDraftKey(studio.id), JSON.stringify(payload));
+    } catch {
+      // Ignora se sessionStorage não estiver disponível
+    }
+  }, [studio.id, selectedIds, selectedDate, selectedTime]);
 
   const effectiveMonthKey = monthOptions.some((m) => m.key === activeMonth)
     ? activeMonth
@@ -128,6 +187,22 @@ export function PublicBookingTab({
     () => activeServicos.filter((s) => selectedIds.includes(s.id)),
     [activeServicos, selectedIds]
   );
+
+  // Se recarregar ou abrir link direto em uma etapa avançada sem dados salvos, ajusta de forma segura
+  useEffect(() => {
+    if (activeServicos.length === 0) return;
+    if (step === 'success' && (selectedServicos.length === 0 || !selectedTime)) {
+      onGoToMyBookings(true);
+      return;
+    }
+    if ((step === 'datetime' || step === 'confirm') && selectedServicos.length === 0) {
+      onChangeStep('services', { replace: true });
+      return;
+    }
+    if (step === 'confirm' && !selectedTime) {
+      onChangeStep('datetime', { replace: true });
+    }
+  }, [activeServicos.length, step, selectedServicos.length, selectedTime, onChangeStep, onGoToMyBookings]);
 
   const totalDuracao = useMemo(
     () => selectedServicos.reduce((acc, s) => acc + s.duracaoMinutos, 0),
@@ -205,7 +280,7 @@ export function PublicBookingTab({
         origem: 'app_cliente',
         clienteUid: authProfile.uid,
       });
-      setStep('success');
+      onChangeStep('success', { replace: true });
     } catch (err) {
       const msg =
         err instanceof Error
@@ -213,7 +288,7 @@ export function PublicBookingTab({
           : 'Ops, esse horário acabou de ser reservado! Escolha outro abaixo.';
       setSubmitError(msg);
       setSelectedTime('');
-      setStep('datetime');
+      onChangeStep('datetime', { replace: true });
     } finally {
       setSubmitting(false);
     }
@@ -326,7 +401,14 @@ export function PublicBookingTab({
 
             <button
               type="button"
-              onClick={onGoToMyBookings}
+              onClick={() => {
+                try {
+                  window.sessionStorage.removeItem(getDraftKey(studio.id));
+                } catch {
+                  // Ignora erro de storage
+                }
+                onGoToMyBookings(true);
+              }}
               className="w-full rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
             >
               Ver meus agendamentos
@@ -361,7 +443,7 @@ export function PublicBookingTab({
             type="button"
             onClick={() => {
               setSubmitError(null);
-              setStep(step === 'confirm' ? 'datetime' : 'services');
+              onStepBack();
             }}
             className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
           >
@@ -628,7 +710,7 @@ export function PublicBookingTab({
             {step === 'services' && (
               <button
                 type="button"
-                onClick={() => setStep('datetime')}
+                onClick={() => onChangeStep('datetime')}
                 className="transition-surface shrink-0 rounded-2xl px-5 py-3 text-sm font-semibold"
                 style={{
                   backgroundColor: 'var(--studio-primary)',
@@ -643,7 +725,7 @@ export function PublicBookingTab({
               <button
                 type="button"
                 disabled={!selectedTime || isBrowsingOtherMonth}
-                onClick={() => setStep('confirm')}
+                onClick={() => onChangeStep('confirm')}
                 className="transition-surface shrink-0 rounded-2xl px-5 py-3 text-sm font-semibold disabled:opacity-40"
                 style={{
                   backgroundColor: 'var(--studio-primary)',

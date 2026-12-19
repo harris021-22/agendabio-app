@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   Briefcase,
   Calendar,
@@ -20,20 +19,31 @@ import { useAuth } from '../context/AuthContext';
 import { useTenant } from '../context/TenantContext';
 import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
 import { canManageStudio } from '../lib/adminAccess';
-
-type AdminTab = 'agenda' | 'servicos' | 'horarios' | 'config';
+import {
+  buildAdminSearch,
+  parseAdminTab,
+  type AdminTab,
+} from '../lib/navigationState';
 
 export function AdminStudioApp() {
   const { resolution, studio, servicos, loading, error, isDemo, basePath } = useTenant();
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<AdminTab>('agenda');
+  const activeTab = parseAdminTab(location.search);
+
+  const selectTab = (tab: AdminTab) => {
+    const nextSearch = buildAdminSearch(location.search, tab);
+    if (nextSearch === location.search) return;
+    navigate({ pathname: location.pathname, search: nextSearch });
+  };
 
   useDynamicPwaMeta(resolution, studio, 'admin');
 
   const buildPublicUrl = (aba?: 'bio' | 'agendar') => {
     const params = new URLSearchParams(location.search);
+    params.delete('tab');
+    params.delete('passo');
     if (aba) {
       params.set('aba', aba);
     } else {
@@ -47,6 +57,8 @@ export function AdminStudioApp() {
   const buildCustomizeUrl = () => {
     const params = new URLSearchParams(location.search);
     params.delete('aba');
+    params.delete('tab');
+    params.delete('passo');
     const qs = params.toString();
     return `/${qs ? `?${qs}` : ''}`;
   };
@@ -146,7 +158,7 @@ export function AdminStudioApp() {
         <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
           <button
             type="button"
-            onClick={() => setActiveTab('agenda')}
+            onClick={() => selectTab('agenda')}
             className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
             style={{ color: activeTab === 'agenda' ? 'var(--studio-primary)' : '#71717a' }}
           >
@@ -155,7 +167,7 @@ export function AdminStudioApp() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('servicos')}
+            onClick={() => selectTab('servicos')}
             className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
             style={{ color: activeTab === 'servicos' ? 'var(--studio-primary)' : '#71717a' }}
           >
@@ -164,7 +176,7 @@ export function AdminStudioApp() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('horarios')}
+            onClick={() => selectTab('horarios')}
             className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
             style={{ color: activeTab === 'horarios' ? 'var(--studio-primary)' : '#71717a' }}
           >
@@ -173,7 +185,7 @@ export function AdminStudioApp() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('config')}
+            onClick={() => selectTab('config')}
             className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
             style={{ color: activeTab === 'config' ? 'var(--studio-primary)' : '#71717a' }}
           >
