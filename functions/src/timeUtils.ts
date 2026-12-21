@@ -50,6 +50,33 @@ export function normalizeDiasAntecedencia(value?: number): number {
   return Math.min(rounded, 180);
 }
 
+export const DEFAULT_HORAS_ANTECEDENCIA_ALTERACAO = 24;
+
+export function normalizeHorasAntecedenciaAlteracao(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_HORAS_ANTECEDENCIA_ALTERACAO;
+  }
+  const rounded = Math.round(value);
+  if (rounded < 0) return 0;
+  return Math.min(rounded, 168);
+}
+
+export function podeClienteAlterarAgendamento(
+  timestampInicioMs: number,
+  horasAntecedencia?: number,
+  nowMs: number = Date.now()
+): { permitido: boolean; horasMinimas: number; prazoLimiteMs: number } {
+  const horasMinimas = normalizeHorasAntecedenciaAlteracao(horasAntecedencia);
+  const prazoLimiteMs = timestampInicioMs - horasMinimas * 60 * 60 * 1000;
+  if (timestampInicioMs <= nowMs) {
+    return { permitido: false, horasMinimas, prazoLimiteMs };
+  }
+  if (horasMinimas === 0) {
+    return { permitido: true, horasMinimas, prazoLimiteMs };
+  }
+  return { permitido: nowMs <= prazoLimiteMs, horasMinimas, prazoLimiteMs };
+}
+
 export function addDaysBrtISO(baseDateStr: string, daysToAdd: number): string {
   const baseMs = new Date(`${baseDateStr}T12:00:00-03:00`).getTime();
   const target = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000);

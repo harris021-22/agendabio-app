@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDaysBrtISO,
+  brtDateTimeToMs,
   calcularHorariosDisponiveis,
   formatDatePtShort,
+  formatHorasAntecedenciaLabel,
   getNextDaysBrt,
   hasTimeOverlap,
   minutesToTime,
   normalizeDiasAntecedencia,
+  normalizeHorasAntecedenciaAlteracao,
+  podeClienteAlterarAgendamento,
   timeToMinutes,
 } from '../slots';
 import type { DisponibilidadeDia, Expediente } from '../../types/domain';
@@ -111,5 +115,69 @@ describe('slots engine', () => {
     expect(days45[44].dateStr).toBe('2027-01-31');
     expect(addDaysBrtISO('2026-12-18', 44)).toBe('2027-01-31');
     expect(formatDatePtShort('2027-01-31')).toBe('31/01/2027');
+  });
+
+  it('normalizes client cancel/reschedule cutoff hours preserving zero', () => {
+    expect(normalizeHorasAntecedenciaAlteracao(undefined)).toBe(24);
+    expect(normalizeHorasAntecedenciaAlteracao(0)).toBe(0);
+    expect(normalizeHorasAntecedenciaAlteracao(-2)).toBe(0);
+    expect(normalizeHorasAntecedenciaAlteracao(12)).toBe(12);
+    expect(normalizeHorasAntecedenciaAlteracao(300)).toBe(168);
+
+    expect(formatHorasAntecedenciaLabel(0)).toContain('sem limite');
+    expect(formatHorasAntecedenciaLabel(24)).toContain('1 dia');
+    expect(formatHorasAntecedenciaLabel(6)).toBe('6 horas antes');
+  });
+
+  it('enforces client alter/cancel cutoff accurately', () => {
+    const startMs = brtDateTimeToMs('2027-03-10', '14:00');
+    const hourMs = 60 * 60 * 1000;
+
+    // 24h cutoff: 25h before -> allowed
+    expect(podeClienteAlterarAgendamento(startMs, 24, startMs - 25 * hourMs).permitido).toBe(true);
+    // Exact boundary (24h before) -> allowed
+    expect(podeClienteAlterarAgendamento(startMs, 24, startMs - 24 * hourMs).permitido).toBe(true);
+    // 23h59m before -> blocked
+    expect(podeClienteAlterarAgendamento(startMs, 24, startMs - 24 * hourMs + 60 * 1000).permitido).toBe(false);
+    // 0h cutoff: 5 min before -> allowed
+    expect(podeClienteAlterarAgendamento(startMs, 0, startMs - 5 * 60 * 1000).permitido).toBe(true);
+    // Past booking -> always blocked even with 0h cutoff
+    expect(podeClienteAlterarAgendamento(startMs, 0, startMs).permitido).toBe(false);
+    expect(podeClienteAlterarAgendamento(startMs, 0, startMs + 60 * 1000).permitido).toBe(false);
+  });
+
+  it('frees the booking own slot when ignoreAgendamentoId is provided', () => {
+    const refDate = new Date('2027-03-01T12:00:00Z');
+    const disponibilidade: DisponibilidadeDia = {
+      diaBloqueado: false,
+      bloqueios: [],
+      ocupados: [
+        { agendamentoId: 'self-1', inicio: '09:00', fim: '10:00' },
+        { agendamentoId: 'other-2', inicio: '10:00', fim: '11:00' },
+      ],
+    };
+
+    const withoutIgnore = calcularHorariosDisponiveis({
+      dateStr: '2027-03-08',
+      expediente: expedienteBase,
+      intervaloGradeMinutos: 30,
+      duracaoTotalMinutos: 60,
+      disponibilidade,
+      referenceDate: refDate,
+    });
+    expect(withoutIgnore).not.toContain('09:00');
+    expect(withoutIgnore).not.toContain('10:00');
+
+    const withIgnore = calcularHorariosDisponiveis({
+      dateStr: '2027-03-08',
+      expediente: expedienteBase,
+      intervaloGradeMinutos: 30,
+      duracaoTotalMinutos: 60,
+      disponibilidade,
+      referenceDate: refDate,
+      ignoreAgendamentoId: 'self-1',
+    });
+    expect(withIgnore).toContain('09:00');
+    expect(withIgnore).not.toContain('10:00');
   });
 });

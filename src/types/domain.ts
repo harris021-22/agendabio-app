@@ -45,6 +45,8 @@ export interface Studio {
   intervaloGradeMinutos: number;
   /** Quantos dias à frente (incluindo hoje) a cliente pode agendar. Padrão: 30 */
   diasAntecedencia?: number;
+  /** Antecedência mínima (em horas) para a cliente cancelar ou alterar o agendamento. 0 = sem limite. Padrão: 24 */
+  horasAntecedenciaAlteracao?: number;
   adminFcmTokens: string[];
 }
 
@@ -109,6 +111,7 @@ export interface Agendamento {
   status: AgendamentoStatus;
   origem: AgendamentoOrigem;
   motivoCancelamento?: string;
+  motivoAlteracao?: string;
   lembreteDiaEnviado: boolean;
   lembrete30minEnviado: boolean;
   criadoEmMs: number;

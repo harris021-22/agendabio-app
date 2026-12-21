@@ -15,16 +15,22 @@ export function CancelAppointmentModal({
 }: CancelAppointmentModalProps) {
   const [motivo, setMotivo] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!agendamento) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       await onConfirmCancel(agendamento.id, motivo.trim());
       setMotivo('');
       onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Não foi possível desmarcar este horário agora.'
+      );
     } finally {
       setBusy(false);
     }
@@ -53,7 +59,7 @@ export function CancelAppointmentModal({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-              Motivo para a cliente (opcional — enviado via notificação Push)
+              Motivo para a cliente (opcional, enviado via notificação Push)
             </label>
             <textarea
               rows={3}
@@ -63,6 +69,12 @@ export function CancelAppointmentModal({
               className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm outline-none focus:border-zinc-900"
             />
           </div>
+
+          {error && (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {error}
+            </p>
+          )}
 
           <div className="flex gap-2.5">
             <button

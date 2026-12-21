@@ -54,6 +54,44 @@ export function normalizeDiasAntecedencia(value?: number): number {
   return Math.min(rounded, 180);
 }
 
+export const DEFAULT_HORAS_ANTECEDENCIA_ALTERACAO = 24;
+export const HORAS_ANTECEDENCIA_ALTERACAO_OPTIONS = [0, 2, 4, 6, 12, 24, 48, 72] as const;
+
+export function normalizeHorasAntecedenciaAlteracao(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_HORAS_ANTECEDENCIA_ALTERACAO;
+  }
+  const rounded = Math.round(value);
+  if (rounded < 0) return 0;
+  return Math.min(rounded, 168);
+}
+
+export function formatHorasAntecedenciaLabel(horas: number): string {
+  const normalized = normalizeHorasAntecedenciaAlteracao(horas);
+  if (normalized === 0) return 'Qualquer horário antes (sem limite)';
+  if (normalized === 1) return '1 hora antes';
+  if (normalized === 24) return '24 horas (1 dia) antes';
+  if (normalized === 48) return '48 horas (2 dias) antes';
+  if (normalized === 72) return '72 horas (3 dias) antes';
+  return `${normalized} horas antes`;
+}
+
+export function podeClienteAlterarAgendamento(
+  timestampInicioMs: number,
+  horasAntecedencia?: number,
+  nowMs: number = Date.now()
+): { permitido: boolean; horasMinimas: number; prazoLimiteMs: number } {
+  const horasMinimas = normalizeHorasAntecedenciaAlteracao(horasAntecedencia);
+  const prazoLimiteMs = timestampInicioMs - horasMinimas * 60 * 60 * 1000;
+  if (timestampInicioMs <= nowMs) {
+    return { permitido: false, horasMinimas, prazoLimiteMs };
+  }
+  if (horasMinimas === 0) {
+    return { permitido: true, horasMinimas, prazoLimiteMs };
+  }
+  return { permitido: nowMs <= prazoLimiteMs, horasMinimas, prazoLimiteMs };
+}
+
 export function addDaysBrtISO(baseDateStr: string, daysToAdd: number): string {
   const baseMs = new Date(`${baseDateStr}T12:00:00-03:00`).getTime();
   const target = new Date(baseMs + daysToAdd * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000);
@@ -134,6 +172,8 @@ export interface CalcularSlotsParams {
   referenceDate?: Date;
   /** Margem mínima (em minutos) para horários no mesmo dia. Padrão: 15 min */
   minLeadMinutesToday?: number;
+  /** Ignora o próprio agendamento ao calcular horários para reagendamento */
+  ignoreAgendamentoId?: string;
 }
 
 /**
@@ -149,6 +189,7 @@ export function calcularHorariosDisponiveis(params: CalcularSlotsParams): string
     disponibilidade,
     referenceDate = new Date(),
     minLeadMinutesToday = 15,
+    ignoreAgendamentoId,
   } = params;
 
   if (duracaoTotalMinutos <= 0 || intervaloGradeMinutos <= 0) {
@@ -190,6 +231,9 @@ export function calcularHorariosDisponiveis(params: CalcularSlotsParams): string
 
   const ocupados: HorarioOcupado[] = disponibilidade?.ocupados || [];
   for (const o of ocupados) {
+    if (ignoreAgendamentoId && o.agendamentoId === ignoreAgendamentoId) {
+      continue;
+    }
     const start = timeToMinutes(o.inicio);
     const end = timeToMinutes(o.fim);
     if (end > start) blockedIntervals.push({ start, end });

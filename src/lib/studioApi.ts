@@ -44,6 +44,7 @@ function mapAgendamentoDoc(id: string, raw: Record<string, unknown>): Agendament
     status: (raw.status as Agendamento['status']) || 'confirmado',
     origem: (raw.origem as AgendamentoOrigem) || 'app_cliente',
     motivoCancelamento: raw.motivoCancelamento ? String(raw.motivoCancelamento) : undefined,
+    motivoAlteracao: raw.motivoAlteracao ? String(raw.motivoAlteracao) : undefined,
     lembreteDiaEnviado: Boolean(raw.lembreteDiaEnviado),
     lembrete30minEnviado: Boolean(raw.lembrete30minEnviado),
     criadoEmMs: tsCriado && typeof tsCriado.toMillis === 'function' ? tsCriado.toMillis() : 0,
@@ -183,6 +184,37 @@ export async function callCancelarAgendamento(
   const fn = httpsCallable<CancelarAgendamentoInput, { ok: boolean }>(
     functions,
     'cancelarAgendamento'
+  );
+  const res = await fn(input);
+  return res.data;
+}
+
+export interface ReagendarAgendamentoInput {
+  studioId: string;
+  agendamentoId: string;
+  novaData: string;
+  novaHoraInicio: string;
+  servicoIds?: string[];
+  motivoAlteracao?: string;
+}
+
+export interface ReagendarAgendamentoResult {
+  ok: boolean;
+  data: string;
+  horaInicio: string;
+  horaFim: string;
+  pushEnviado: boolean;
+}
+
+export async function callReagendarAgendamento(
+  input: ReagendarAgendamentoInput
+): Promise<ReagendarAgendamentoResult> {
+  if (!functions) {
+    throw new Error('Cloud Functions não configuradas neste ambiente.');
+  }
+  const fn = httpsCallable<ReagendarAgendamentoInput, ReagendarAgendamentoResult>(
+    functions,
+    'reagendarAgendamento'
   );
   const res = await fn(input);
   return res.data;

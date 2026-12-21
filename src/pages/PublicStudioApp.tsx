@@ -174,6 +174,7 @@ export function PublicStudioApp() {
             {appTab === 'mine' && (
               <PublicMyBookingsTab
                 studio={studio}
+                servicos={servicos}
                 isDemo={isDemo}
                 onBookNew={() => openAppSurface('book')}
               />

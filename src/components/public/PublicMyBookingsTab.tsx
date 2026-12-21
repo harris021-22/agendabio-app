@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarX, Loader2, LogIn, LogOut } from 'lucide-react';
+import { CalendarClock, CalendarX, CheckCircle2, Loader2, LogIn, LogOut, MessageCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTenant } from '../../context/TenantContext';
 import { formatCurrencyBRL, formatDatePtShort } from '../../lib/formatters';
+import { podeClienteAlterarAgendamento } from '../../lib/slots';
 import { AuthModal } from './AuthModal';
+import { ClientRescheduleModal } from './ClientRescheduleModal';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import { PushNotificationBanner } from '../PushNotificationBanner';
-import type { Agendamento, Studio } from '../../types/domain';
+import type { Agendamento, Servico, Studio } from '../../types/domain';
 
 interface PublicMyBookingsTabProps {
   studio: Studio;
+  servicos: Servico[];
   isDemo: boolean;
   onBookNew: () => void;
 }
@@ -29,6 +32,7 @@ function getStatusLabel(status: Agendamento['status']): { text: string; classNam
 
 export function PublicMyBookingsTab({
   studio,
+  servicos,
   isDemo,
   onBookNew,
 }: PublicMyBookingsTabProps) {
@@ -39,6 +43,9 @@ export function PublicMyBookingsTab({
   const [loading, setLoading] = useState(false);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Agendamento | null>(null);
+  const [rescheduleSuccessMsg, setRescheduleSuccessMsg] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const refreshList = useCallback(async () => {
@@ -61,6 +68,7 @@ export function PublicMyBookingsTab({
 
   const handleCancel = async (agendamentoId: string) => {
     setCancelingId(agendamentoId);
+    setCancelError(null);
     try {
       await cancelarAgendamento({
         agendamentoId,
@@ -68,6 +76,10 @@ export function PublicMyBookingsTab({
       });
       setConfirmCancelId(null);
       await refreshList();
+    } catch (err) {
+      setCancelError(
+        err instanceof Error ? err.message : 'Não foi possível desmarcar este horário agora.'
+      );
     } finally {
       setCancelingId(null);
     }
@@ -105,6 +117,7 @@ export function PublicMyBookingsTab({
   }
 
   const nowMs = Date.now();
+  const whatsappLink = studio.linksBio.find((l) => l.tipo === 'whatsapp')?.url;
 
   return (
     <div className="space-y-4 pb-10">
@@ -127,6 +140,19 @@ export function PublicMyBookingsTab({
         <PwaInstallBanner studioName={studio.nome} mode="public" compact />
         <PushNotificationBanner studio={studio} mode="public" isDemo={isDemo} compact />
       </div>
+
+      {rescheduleSuccessMsg && (
+        <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          Horário alterado com sucesso!
+        </div>
+      )}
+
+      {cancelError && (
+        <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+          {cancelError}
+        </p>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-10 text-sm text-zinc-500">
@@ -158,7 +184,12 @@ export function PublicMyBookingsTab({
         <div className="space-y-3">
           {items.map((ag) => {
             const statusInfo = getStatusLabel(ag.status);
-            const canCancel = ag.status === 'confirmado' && ag.timestampInicioMs > nowMs;
+            const isFutureConfirmed = ag.status === 'confirmado' && ag.timestampInicioMs > nowMs;
+            const alterCheck = podeClienteAlterarAgendamento(
+              ag.timestampInicioMs,
+              studio.horasAntecedenciaAlteracao,
+              nowMs
+            );
 
             return (
               <div
@@ -187,39 +218,92 @@ export function PublicMyBookingsTab({
                   </p>
                 )}
 
-                <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-3">
-                  <span className="tabular-nums text-sm font-semibold text-zinc-900">
-                    {formatCurrencyBRL(ag.valorTotal)}
-                  </span>
+                {ag.status === 'confirmado' && ag.motivoAlteracao && (
+                  <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Aviso do estúdio: {ag.motivoAlteracao}
+                  </p>
+                )}
 
-                  {canCancel && (
-                    confirmCancelId === ag.id ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmCancelId(null)}
-                          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100"
+                <div className="mt-3 space-y-2.5 border-t border-zinc-100 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="tabular-nums text-sm font-semibold text-zinc-900">
+                      {formatCurrencyBRL(ag.valorTotal)}
+                    </span>
+
+                    {isFutureConfirmed && alterCheck.permitido && (
+                      confirmCancelId === ag.id ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmCancelId(null);
+                              setCancelError(null);
+                            }}
+                            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100"
+                          >
+                            Manter
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cancelingId === ag.id}
+                            onClick={() => handleCancel(ag.id)}
+                            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                          >
+                            {cancelingId === ag.id ? 'Desmarcando...' : 'Confirmar desmarcação'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRescheduleSuccessMsg(false);
+                              setCancelError(null);
+                              setRescheduleTarget(ag);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            Alterar horário
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCancelError(null);
+                              setConfirmCancelId(ag.id);
+                            }}
+                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                          >
+                            Desmarcar horário
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  {isFutureConfirmed && alterCheck.permitido && alterCheck.horasMinimas > 0 && (
+                    <p className="text-[11px] text-zinc-500">
+                      Alterações ou cancelamentos liberados até {alterCheck.horasMinimas}h antes do horário.
+                    </p>
+                  )}
+
+                  {isFutureConfirmed && !alterCheck.permitido && (
+                    <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                      <p className="text-xs text-zinc-600">
+                        O prazo para alterar ou cancelar pelo aplicativo ({alterCheck.horasMinimas}h antes) já encerrou. Para ajustar este horário, fale com o estúdio pelo WhatsApp.
+                      </p>
+                      {whatsappLink && (
+                        <a
+                          href={whatsappLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                         >
-                          Manter
-                        </button>
-                        <button
-                          type="button"
-                          disabled={cancelingId === ag.id}
-                          onClick={() => handleCancel(ag.id)}
-                          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-                        >
-                          {cancelingId === ag.id ? 'Desmarcando...' : 'Confirmar desmarcação'}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmCancelId(ag.id)}
-                        className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
-                      >
-                        Desmarcar horário
-                      </button>
-                    )
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Falar no WhatsApp
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -227,6 +311,17 @@ export function PublicMyBookingsTab({
           })}
         </div>
       )}
+
+      <ClientRescheduleModal
+        agendamento={rescheduleTarget}
+        studio={studio}
+        servicos={servicos}
+        onClose={() => setRescheduleTarget(null)}
+        onSuccess={async () => {
+          setRescheduleSuccessMsg(true);
+          await refreshList();
+        }}
+      />
     </div>
   );
 }

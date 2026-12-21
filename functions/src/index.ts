@@ -11,6 +11,7 @@ import {
   hasTimeOverlap,
   minutesToTime,
   normalizeDiasAntecedencia,
+  podeClienteAlterarAgendamento,
   timeToMinutes,
 } from './timeUtils';
 
@@ -37,6 +38,7 @@ interface StudioDoc {
   logoUrl?: string;
   expediente: Record<string, ExpedienteDia>;
   diasAntecedencia?: number;
+  horasAntecedenciaAlteracao?: number;
   adminFcmTokens?: string[];
 }
 
@@ -390,6 +392,7 @@ export const cancelarAgendamento = onCall(
       clienteNome: string;
       data: string;
       horaInicio: string;
+      timestampInicio?: Timestamp;
       status: string;
     };
 
@@ -400,6 +403,26 @@ export const cancelarAgendamento = onCall(
 
     if (agData.status !== 'confirmado') {
       throw new HttpsError('failed-precondition', 'Este agendamento não está mais ativo.');
+    }
+
+    if (!isAdmin) {
+      const startMs =
+        agData.timestampInicio && typeof agData.timestampInicio.toMillis === 'function'
+          ? agData.timestampInicio.toMillis()
+          : brtDateTimeToTimestamp(agData.data, agData.horaInicio).toMillis();
+      const check = podeClienteAlterarAgendamento(startMs, studio.horasAntecedenciaAlteracao);
+      if (!check.permitido) {
+        if (startMs <= Date.now()) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Este horário já passou e não pode mais ser cancelado.'
+          );
+        }
+        throw new HttpsError(
+          'failed-precondition',
+          `O prazo para cancelar pelo aplicativo é de até ${check.horasMinimas}h antes do horário. Fale diretamente com o estúdio.`
+        );
+      }
     }
 
     const dispRef = db.doc(`studios/${studioId}/disponibilidade/${agData.data}`);
@@ -445,11 +468,11 @@ export const cancelarAgendamento = onCall(
       if (tokens.length > 0) {
         await sendPushAndCleanTokens({
           tokens,
-          title: `Horário desmarcado — ${studio.nome}`,
+          title: `Horário desmarcado: ${studio.nome}`,
           body: reasonText
             ? `Seu horário de ${dataBr} às ${info.horaInicio} foi desmarcado: "${reasonText}"`
             : `Seu horário de ${dataBr} às ${info.horaInicio} foi desmarcado pelo estúdio.`,
-          url: urls.publicUrl,
+          url: `${urls.publicUrl}?aba=agendar&tab=mine`,
           icon: buildStudioPushIcon(studio, 'public'),
           tag: `cancel-${agendamentoId}`,
           cleanupTarget: {
@@ -475,6 +498,355 @@ export const cancelarAgendamento = onCall(
   }
 
   return { ok: true };
+});
+
+/**
+ * 2B. reagendarAgendamento (Callable)
+ * Permite que a cliente altere data/horário/serviços dentro do prazo configurado,
+ * ou que a administradora altere qualquer agendamento confirmado a qualquer momento.
+ */
+export const reagendarAgendamento = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Autenticação necessária.');
+  }
+
+  const uid = request.auth.uid;
+  const {
+    studioId,
+    agendamentoId,
+    novaData,
+    novaHoraInicio,
+    servicoIds,
+    motivoAlteracao,
+  } = (request.data || {}) as {
+    studioId?: string;
+    agendamentoId?: string;
+    novaData?: string;
+    novaHoraInicio?: string;
+    servicoIds?: string[];
+    motivoAlteracao?: string;
+  };
+
+  if (
+    !studioId ||
+    !agendamentoId ||
+    !novaData ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(novaData) ||
+    !novaHoraInicio ||
+    !/^\d{2}:\d{2}$/.test(novaHoraInicio)
+  ) {
+    throw new HttpsError('invalid-argument', 'Dados para alteração de horário incompletos ou inválidos.');
+  }
+
+  const studioRef = db.doc(`studios/${studioId}`);
+  const studioSnap = await studioRef.get();
+  if (!studioSnap.exists) {
+    throw new HttpsError('not-found', 'Estúdio não encontrado.');
+  }
+  const studio = studioSnap.data() as StudioDoc;
+  const isAdmin = isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>);
+
+  // Pré-carrega novos serviços caso tenham sido enviados
+  let novosServicosCarregados: Array<{
+    id: string;
+    nome: string;
+    preco: number;
+    duracaoMinutos: number;
+  }> | null = null;
+
+  if (Array.isArray(servicoIds) && servicoIds.length > 0) {
+    const uniqueServiceIds = Array.from(new Set(servicoIds));
+    const serviceSnaps = await Promise.all(
+      uniqueServiceIds.map((id) => db.doc(`studios/${studioId}/servicos/${id}`).get())
+    );
+    const list: Array<{
+      id: string;
+      nome: string;
+      preco: number;
+      duracaoMinutos: number;
+    }> = [];
+    for (const snap of serviceSnaps) {
+      if (!snap.exists) {
+        throw new HttpsError('not-found', 'Um dos serviços selecionados não existe mais.');
+      }
+      const srv = snap.data() as ServicoDoc;
+      if (!srv.ativo && !isAdmin) {
+        throw new HttpsError('failed-precondition', `O serviço "${srv.nome}" não está ativo.`);
+      }
+      list.push({
+        id: snap.id,
+        nome: srv.nome,
+        preco: Number(srv.preco),
+        duracaoMinutos: Number(srv.duracaoMinutos),
+      });
+    }
+    novosServicosCarregados = list;
+  }
+
+  const agRef = db.doc(`studios/${studioId}/agendamentos/${agendamentoId}`);
+  const cleanMotivo = motivoAlteracao?.trim() || '';
+
+  let novaHoraFimFinal = '';
+  let infoPush: {
+    clienteUid: string | null;
+    clienteNome: string;
+    dataAntiga: string;
+    horaAntiga: string;
+    resumoServicos: string;
+  } | null = null;
+
+  await db.runTransaction(async (tx) => {
+    const agSnap = await tx.get(agRef);
+    if (!agSnap.exists) {
+      throw new HttpsError('not-found', 'Agendamento não encontrado.');
+    }
+
+    const agData = agSnap.data() as {
+      clienteUid: string | null;
+      clienteNome: string;
+      data: string;
+      horaInicio: string;
+      horaFim: string;
+      timestampInicio?: Timestamp;
+      servicos: Array<{ id: string; nome: string; preco: number; duracaoMinutos: number }>;
+      duracaoTotal: number;
+      valorTotal: number;
+      status: string;
+    };
+
+    const isClientOwner = agData.clienteUid !== null && agData.clienteUid === uid;
+    if (!isAdmin && !isClientOwner) {
+      throw new HttpsError('permission-denied', 'Sem permissão para alterar este agendamento.');
+    }
+
+    if (agData.status !== 'confirmado') {
+      throw new HttpsError('failed-precondition', 'Apenas agendamentos confirmados podem ser alterados.');
+    }
+
+    const servicosFinais = novosServicosCarregados || agData.servicos || [];
+    if (servicosFinais.length === 0) {
+      throw new HttpsError('invalid-argument', 'Selecione ao menos um serviço.');
+    }
+
+    const oldIdsSorted = (agData.servicos || []).map((s) => s.id).sort().join(',');
+    const newIdsSorted = servicosFinais.map((s) => s.id).sort().join(',');
+    const servicosChanged = novosServicosCarregados !== null && oldIdsSorted !== newIdsSorted;
+
+    if (novaData === agData.data && novaHoraInicio === agData.horaInicio && !servicosChanged) {
+      throw new HttpsError('invalid-argument', 'Escolha uma nova data, horário ou serviço para alterar.');
+    }
+
+    if (!isAdmin) {
+      const currentStartMs =
+        agData.timestampInicio && typeof agData.timestampInicio.toMillis === 'function'
+          ? agData.timestampInicio.toMillis()
+          : brtDateTimeToTimestamp(agData.data, agData.horaInicio).toMillis();
+      const check = podeClienteAlterarAgendamento(currentStartMs, studio.horasAntecedenciaAlteracao);
+      if (!check.permitido) {
+        if (currentStartMs <= Date.now()) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Este horário já passou e não pode mais ser alterado.'
+          );
+        }
+        throw new HttpsError(
+          'failed-precondition',
+          `O prazo para alterar pelo aplicativo é de até ${check.horasMinimas}h antes do horário. Fale diretamente com o estúdio.`
+        );
+      }
+
+      const todayBrt = getTodayBrtISO();
+      if (novaData < todayBrt) {
+        throw new HttpsError('failed-precondition', 'Não é possível reagendar para datas passadas.');
+      }
+      const maxDias = normalizeDiasAntecedencia(studio.diasAntecedencia);
+      const maxDateBrt = addDaysBrtISO(todayBrt, maxDias - 1);
+      if (novaData > maxDateBrt) {
+        throw new HttpsError('failed-precondition', 'Esta data ainda não está aberta para agendamentos.');
+      }
+      if (brtDateTimeToTimestamp(novaData, novaHoraInicio).toMillis() <= Date.now()) {
+        throw new HttpsError('failed-precondition', 'Escolha um horário futuro para reagendar.');
+      }
+    }
+
+    const duracaoTotal = servicosFinais.reduce((acc, s) => acc + Number(s.duracaoMinutos), 0);
+    const valorTotal = servicosFinais.reduce((acc, s) => acc + Number(s.preco), 0);
+    const startMin = timeToMinutes(novaHoraInicio);
+    const endMin = startMin + duracaoTotal;
+    const novaHoraFim = minutesToTime(endMin);
+    novaHoraFimFinal = novaHoraFim;
+
+    // Valida expediente e almoço da nova data
+    const dayKey = getDayOfWeekKeyBrt(novaData);
+    const expDia = studio.expediente?.[dayKey];
+    if (!expDia || !expDia.ativo) {
+      throw new HttpsError('failed-precondition', 'O estúdio não atende nesta data.');
+    }
+
+    const openMin = timeToMinutes(expDia.inicio);
+    const closeMin = timeToMinutes(expDia.fim);
+    if (startMin < openMin || endMin > closeMin) {
+      throw new HttpsError('failed-precondition', 'Horário fora do expediente do estúdio.');
+    }
+
+    if (expDia.almocoInicio && expDia.almocoFim) {
+      const lunchStart = timeToMinutes(expDia.almocoInicio);
+      const lunchEnd = timeToMinutes(expDia.almocoFim);
+      if (lunchEnd > lunchStart && hasTimeOverlap(startMin, endMin, lunchStart, lunchEnd)) {
+        throw new HttpsError('failed-precondition', 'O horário escolhido invade o intervalo de almoço.');
+      }
+    }
+
+    // Leituras de disponibilidade antes de qualquer escrita
+    const sameDay = novaData === agData.data;
+    const oldDispRef = db.doc(`studios/${studioId}/disponibilidade/${agData.data}`);
+    const newDispRef = sameDay
+      ? oldDispRef
+      : db.doc(`studios/${studioId}/disponibilidade/${novaData}`);
+
+    const oldDispSnap = await tx.get(oldDispRef);
+    const newDispSnap = sameDay ? oldDispSnap : await tx.get(newDispRef);
+
+    const targetDisp: DisponibilidadeDoc = newDispSnap.exists
+      ? {
+          diaBloqueado: Boolean(newDispSnap.data()?.diaBloqueado),
+          motivoBloqueio: newDispSnap.data()?.motivoBloqueio,
+          bloqueios: newDispSnap.data()?.bloqueios || [],
+          ocupados: newDispSnap.data()?.ocupados || [],
+        }
+      : { diaBloqueado: false, bloqueios: [], ocupados: [] };
+
+    if (targetDisp.diaBloqueado) {
+      throw new HttpsError('failed-precondition', 'Este dia está fechado para agendamentos.');
+    }
+
+    const conflitoBloqueio = targetDisp.bloqueios.some((b) =>
+      hasTimeOverlap(startMin, endMin, timeToMinutes(b.inicio), timeToMinutes(b.fim))
+    );
+    if (conflitoBloqueio) {
+      throw new HttpsError('aborted', 'Ops, esse horário acabou de ser bloqueado! Escolha outro abaixo.');
+    }
+
+    const ocupadosSemEste = targetDisp.ocupados.filter(
+      (o) => o.agendamentoId !== agendamentoId
+    );
+    const conflitoOcupado = ocupadosSemEste.some((o) =>
+      hasTimeOverlap(startMin, endMin, timeToMinutes(o.inicio), timeToMinutes(o.fim))
+    );
+    if (conflitoOcupado) {
+      throw new HttpsError('aborted', 'Ops, esse horário já está ocupado! Escolha outro abaixo.');
+    }
+
+    // Escritas
+    if (!sameDay && oldDispSnap.exists) {
+      const oldDisp = oldDispSnap.data() as DisponibilidadeDoc;
+      const oldOcupadosAtualizados = (oldDisp.ocupados || []).filter(
+        (o) => o.agendamentoId !== agendamentoId
+      );
+      tx.update(oldDispRef, { ocupados: oldOcupadosAtualizados });
+    }
+
+    tx.set(
+      newDispRef,
+      {
+        diaBloqueado: targetDisp.diaBloqueado,
+        ...(targetDisp.motivoBloqueio ? { motivoBloqueio: targetDisp.motivoBloqueio } : {}),
+        bloqueios: targetDisp.bloqueios,
+        ocupados: [
+          ...ocupadosSemEste,
+          {
+            agendamentoId,
+            inicio: novaHoraInicio,
+            fim: novaHoraFim,
+          },
+        ],
+      },
+      { merge: true }
+    );
+
+    tx.update(agRef, {
+      data: novaData,
+      horaInicio: novaHoraInicio,
+      horaFim: novaHoraFim,
+      timestampInicio: brtDateTimeToTimestamp(novaData, novaHoraInicio),
+      servicos: servicosFinais,
+      duracaoTotal,
+      valorTotal,
+      lembreteDiaEnviado: false,
+      lembrete30minEnviado: false,
+      atualizadoEm: FieldValue.serverTimestamp(),
+      ...(cleanMotivo ? { motivoAlteracao: cleanMotivo } : {}),
+    });
+
+    infoPush = {
+      clienteUid: agData.clienteUid,
+      clienteNome: agData.clienteNome,
+      dataAntiga: agData.data,
+      horaAntiga: agData.horaInicio,
+      resumoServicos: servicosFinais.map((s) => s.nome).join(' + '),
+    };
+  });
+
+  let pushEnviado = false;
+  if (infoPush) {
+    const info = infoPush as {
+      clienteUid: string | null;
+      clienteNome: string;
+      dataAntiga: string;
+      horaAntiga: string;
+      resumoServicos: string;
+    };
+    const urls = buildStudioUrls(studio);
+    const dataAntigaBr = info.dataAntiga.split('-').reverse().join('/');
+    const dataNovaBr = novaData.split('-').reverse().join('/');
+    const tag = `reschedule-${agendamentoId}-${Date.now()}`;
+
+    if (isAdmin && info.clienteUid) {
+      const userSnap = await db.doc(`usuarios/${info.clienteUid}`).get();
+      const tokens = (userSnap.data()?.fcmTokens as string[]) || [];
+      if (tokens.length > 0) {
+        await sendPushAndCleanTokens({
+          tokens,
+          title: `Horário alterado: ${studio.nome}`,
+          body: cleanMotivo
+            ? `Seu horário mudou de ${dataAntigaBr} às ${info.horaAntiga} para ${dataNovaBr} às ${novaHoraInicio}. Motivo: ${cleanMotivo}`
+            : `Seu horário mudou de ${dataAntigaBr} às ${info.horaAntiga} para ${dataNovaBr} às ${novaHoraInicio} (${info.resumoServicos}).`,
+          url: `${urls.publicUrl}?aba=agendar&tab=mine`,
+          icon: buildStudioPushIcon(studio, 'public'),
+          tag,
+          cleanupTarget: {
+            docPath: `usuarios/${info.clienteUid}`,
+            fieldName: 'fcmTokens',
+          },
+        });
+        pushEnviado = true;
+      }
+    } else if (!isAdmin && Array.isArray(studio.adminFcmTokens) && studio.adminFcmTokens.length > 0) {
+      await sendPushAndCleanTokens({
+        tokens: studio.adminFcmTokens,
+        title: `Horário alterado: ${info.clienteNome}`,
+        body: `Mudou de ${dataAntigaBr} às ${info.horaAntiga} para ${dataNovaBr} às ${novaHoraInicio} (${info.resumoServicos}).`,
+        url: urls.adminUrl,
+        icon: buildStudioPushIcon(studio, 'admin'),
+        tag,
+        cleanupTarget: {
+          docPath: `studios/${studioId}`,
+          fieldName: 'adminFcmTokens',
+        },
+      });
+      pushEnviado = true;
+    }
+  }
+
+  return {
+    ok: true,
+    data: novaData,
+    horaInicio: novaHoraInicio,
+    horaFim: novaHoraFimFinal,
+    pushEnviado,
+  };
 });
 
 /**

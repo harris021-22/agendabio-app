@@ -2,13 +2,24 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useLocation } from 'react-router-dom';
 import { buildDemoPreset } from '../lib/demoPresets';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { brtDateTimeToMs, getDayOfWeekKey, hasTimeOverlap, minutesToTime, timeToMinutes } from '../lib/slots';
+import {
+  addDaysBrtISO,
+  brtDateTimeToMs,
+  getDayOfWeekKey,
+  getTodayBrtISO,
+  hasTimeOverlap,
+  minutesToTime,
+  normalizeDiasAntecedencia,
+  podeClienteAlterarAgendamento,
+  timeToMinutes,
+} from '../lib/slots';
 import {
   atualizarServicoFirestore,
   atualizarStudioFirestore,
   callBloquearHorarioAdmin,
   callCancelarAgendamento,
   callCriarAgendamento,
+  callReagendarAgendamento,
   criarServicoFirestore,
   excluirServicoFirestore,
   fetchMeusAgendamentos,
@@ -20,6 +31,8 @@ import {
   type BloquearHorarioInput,
   type CancelarAgendamentoInput,
   type CriarAgendamentoInput,
+  type ReagendarAgendamentoInput,
+  type ReagendarAgendamentoResult,
 } from '../lib/studioApi';
 import {
   buildStudioBasePath,
@@ -59,6 +72,9 @@ interface TenantContextValue {
   cancelarAgendamento: (
     input: Omit<CancelarAgendamentoInput, 'studioId'> & { canceledByAdmin: boolean }
   ) => Promise<void>;
+  reagendarAgendamento: (
+    input: Omit<ReagendarAgendamentoInput, 'studioId'> & { rescheduledByAdmin: boolean }
+  ) => Promise<ReagendarAgendamentoResult>;
   bloquearHorario: (
     input:
       | { data: string; acao: 'toggle_dia'; diaBloqueado: boolean; motivoBloqueio?: string }
@@ -361,6 +377,21 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         const target = demoAgendamentos.find((a) => a.id === input.agendamentoId);
         if (!target) return;
 
+        if (!input.canceledByAdmin) {
+          const check = podeClienteAlterarAgendamento(
+            target.timestampInicioMs,
+            studio.horasAntecedenciaAlteracao
+          );
+          if (!check.permitido) {
+            if (target.timestampInicioMs <= Date.now()) {
+              throw new Error('Este horário já passou e não pode mais ser cancelado.');
+            }
+            throw new Error(
+              `O prazo para cancelar pelo aplicativo é de até ${check.horasMinimas}h antes do horário. Fale diretamente com o estúdio.`
+            );
+          }
+        }
+
         setDemoAgendamentos((prev) =>
           prev.map((a) =>
             a.id === input.agendamentoId
@@ -393,6 +424,187 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       });
     },
     [studio, isDemo, demoAgendamentos]
+  );
+
+  const reagendarAgendamento = useCallback(
+    async (
+      input: Omit<ReagendarAgendamentoInput, 'studioId'> & { rescheduledByAdmin: boolean }
+    ): Promise<ReagendarAgendamentoResult> => {
+      if (!studio) throw new Error('Estabelecimento não carregado.');
+
+      if (isDemo) {
+        const target = demoAgendamentos.find((a) => a.id === input.agendamentoId);
+        if (!target) throw new Error('Agendamento não encontrado.');
+        if (target.status !== 'confirmado') {
+          throw new Error('Apenas agendamentos confirmados podem ser alterados.');
+        }
+
+        let servicosFinais = target.servicos;
+        let servicosChanged = false;
+        if (Array.isArray(input.servicoIds) && input.servicoIds.length > 0) {
+          const selected = servicos.filter((s) => input.servicoIds!.includes(s.id));
+          if (selected.length === 0) {
+            throw new Error('Selecione ao menos um serviço.');
+          }
+          const oldIds = target.servicos.map((s) => s.id).sort().join(',');
+          const newIds = selected.map((s) => s.id).sort().join(',');
+          servicosChanged = oldIds !== newIds;
+          servicosFinais = selected.map((s) => ({
+            id: s.id,
+            nome: s.nome,
+            preco: s.preco,
+            duracaoMinutos: s.duracaoMinutos,
+          }));
+        }
+
+        if (
+          input.novaData === target.data &&
+          input.novaHoraInicio === target.horaInicio &&
+          !servicosChanged
+        ) {
+          throw new Error('Escolha uma nova data, horário ou serviço para alterar.');
+        }
+
+        if (!input.rescheduledByAdmin) {
+          const check = podeClienteAlterarAgendamento(
+            target.timestampInicioMs,
+            studio.horasAntecedenciaAlteracao
+          );
+          if (!check.permitido) {
+            if (target.timestampInicioMs <= Date.now()) {
+              throw new Error('Este horário já passou e não pode mais ser alterado.');
+            }
+            throw new Error(
+              `O prazo para alterar pelo aplicativo é de até ${check.horasMinimas}h antes do horário. Fale diretamente com o estúdio.`
+            );
+          }
+
+          const todayBrt = getTodayBrtISO();
+          const maxDateBrt = addDaysBrtISO(
+            todayBrt,
+            normalizeDiasAntecedencia(studio.diasAntecedencia) - 1
+          );
+          if (input.novaData < todayBrt || input.novaData > maxDateBrt) {
+            throw new Error('Esta data não está aberta para agendamentos.');
+          }
+          if (brtDateTimeToMs(input.novaData, input.novaHoraInicio) <= Date.now()) {
+            throw new Error('Escolha um horário futuro para reagendar.');
+          }
+        }
+
+        const duracaoTotal = servicosFinais.reduce((acc, s) => acc + s.duracaoMinutos, 0);
+        const valorTotal = servicosFinais.reduce((acc, s) => acc + s.preco, 0);
+        const startMin = timeToMinutes(input.novaHoraInicio);
+        const endMin = startMin + duracaoTotal;
+        const horaFim = minutesToTime(endMin);
+
+        const dayKey = getDayOfWeekKey(input.novaData);
+        const expDia = studio.expediente[dayKey];
+        if (!expDia || !expDia.ativo) {
+          throw new Error('O estúdio não atende nesta data.');
+        }
+        if (startMin < timeToMinutes(expDia.inicio) || endMin > timeToMinutes(expDia.fim)) {
+          throw new Error('Horário fora do expediente.');
+        }
+        if (expDia.almocoInicio && expDia.almocoFim) {
+          if (
+            hasTimeOverlap(
+              startMin,
+              endMin,
+              timeToMinutes(expDia.almocoInicio),
+              timeToMinutes(expDia.almocoFim)
+            )
+          ) {
+            throw new Error('Horário invade o intervalo de almoço.');
+          }
+        }
+
+        const dispDestino = demoDisponibilidade[input.novaData] || {
+          diaBloqueado: false,
+          bloqueios: [],
+          ocupados: [],
+        };
+        if (dispDestino.diaBloqueado) {
+          throw new Error('Este dia está fechado para agendamentos.');
+        }
+        const ocupadosSemEste = dispDestino.ocupados.filter(
+          (o) => o.agendamentoId !== target.id
+        );
+        const conflito =
+          dispDestino.bloqueios.some((b) =>
+            hasTimeOverlap(startMin, endMin, timeToMinutes(b.inicio), timeToMinutes(b.fim))
+          ) ||
+          ocupadosSemEste.some((o) =>
+            hasTimeOverlap(startMin, endMin, timeToMinutes(o.inicio), timeToMinutes(o.fim))
+          );
+        if (conflito) {
+          throw new Error('Ops, esse horário já está ocupado! Escolha outro abaixo.');
+        }
+
+        const cleanMotivo = input.motivoAlteracao?.trim() || undefined;
+
+        setDemoDisponibilidade((prev) => {
+          const next = { ...prev };
+          if (target.data !== input.novaData && next[target.data]) {
+            next[target.data] = {
+              ...next[target.data],
+              ocupados: next[target.data].ocupados.filter((o) => o.agendamentoId !== target.id),
+            };
+          }
+          const destCur = next[input.novaData] || {
+            diaBloqueado: false,
+            bloqueios: [],
+            ocupados: [],
+          };
+          next[input.novaData] = {
+            ...destCur,
+            ocupados: [
+              ...destCur.ocupados.filter((o) => o.agendamentoId !== target.id),
+              { agendamentoId: target.id, inicio: input.novaHoraInicio, fim: horaFim },
+            ],
+          };
+          return next;
+        });
+
+        setDemoAgendamentos((prev) =>
+          prev.map((a) =>
+            a.id === target.id
+              ? {
+                  ...a,
+                  data: input.novaData,
+                  horaInicio: input.novaHoraInicio,
+                  horaFim,
+                  timestampInicioMs: brtDateTimeToMs(input.novaData, input.novaHoraInicio),
+                  servicos: servicosFinais,
+                  duracaoTotal,
+                  valorTotal,
+                  lembreteDiaEnviado: false,
+                  lembrete30minEnviado: false,
+                  ...(cleanMotivo ? { motivoAlteracao: cleanMotivo } : {}),
+                }
+              : a
+          )
+        );
+
+        return {
+          ok: true,
+          data: input.novaData,
+          horaInicio: input.novaHoraInicio,
+          horaFim,
+          pushEnviado: false,
+        };
+      }
+
+      return callReagendarAgendamento({
+        studioId: studio.id,
+        agendamentoId: input.agendamentoId,
+        novaData: input.novaData,
+        novaHoraInicio: input.novaHoraInicio,
+        servicoIds: input.servicoIds,
+        motivoAlteracao: input.motivoAlteracao,
+      });
+    },
+    [studio, isDemo, servicos, demoAgendamentos, demoDisponibilidade]
   );
 
   const bloquearHorario = useCallback(
@@ -544,6 +756,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         loadMeusAgendamentos,
         criarAgendamento,
         cancelarAgendamento,
+        reagendarAgendamento,
         bloquearHorario,
         concluirAgendamento,
         criarServico,
