@@ -56,6 +56,7 @@ interface PublicBookingTabProps {
   servicos: Servico[];
   isDemo: boolean;
   uiStyle?: BookingUiStyle;
+  embedded?: boolean;
   step: BookingStep;
   onChangeStep: (nextStep: BookingStep, options?: { replace?: boolean }) => void;
   onStepBack: () => void;
@@ -69,6 +70,7 @@ export function PublicBookingTab({
   servicos,
   isDemo,
   uiStyle = 'editorial',
+  embedded = false,
   step,
   onChangeStep,
   onStepBack,
@@ -426,7 +428,7 @@ export function PublicBookingTab({
   }
 
   return (
-    <div className="space-y-5 pb-28">
+    <div className={embedded ? 'space-y-4 pb-4' : 'space-y-5 pb-28'}>
       {/* Barra de progresso para opções Editorial e Linha do Tempo */}
       {uiStyle !== 'atual' && (
         <div className="flex items-center gap-2">
@@ -828,7 +830,13 @@ export function PublicBookingTab({
 
       {/* Barra fixa inferior de ação */}
       {selectedServicos.length > 0 && (
-        <div className="fixed inset-x-0 bottom-[64px] z-30 border-t border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur-xs">
+        <div
+          className={
+            embedded
+              ? 'sticky bottom-0 z-20 -mx-2 rounded-2xl border border-zinc-200 bg-white/95 px-3.5 py-2.5 shadow-sm backdrop-blur-xs'
+              : 'fixed inset-x-0 bottom-[64px] z-30 border-t border-zinc-200 bg-white/95 px-4 py-3 backdrop-blur-xs'
+          }
+        >
           <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="tabular-nums text-sm font-bold text-zinc-900">

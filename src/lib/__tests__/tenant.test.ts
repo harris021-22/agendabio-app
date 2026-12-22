@@ -34,6 +34,15 @@ describe('tenant resolver priority', () => {
       nicho: 'unhas',
       mode: 'admin',
     });
+
+    expect(
+      parseTenantLocation('localhost', '/demo/apresentacao', '?nome=Studio+Luana&nicho=cilios')
+    ).toEqual({
+      kind: 'demo',
+      nome: 'Studio Luana',
+      nicho: 'cilios',
+      mode: 'present',
+    });
   });
 
   it('resolves slug public and admin routes on main domain', () => {

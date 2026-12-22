@@ -233,7 +233,11 @@ export type TenantResolution =
       nome: string;
       nicho: StudioNicho;
       cores?: Partial<StudioCores>;
-      mode: AppMode;
+      subtitulo?: string;
+      bio?: string;
+      ig?: string;
+      foto?: string;
+      mode: AppMode | 'present';
     }
   | {
       kind: 'super_admin';

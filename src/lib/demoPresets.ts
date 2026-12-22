@@ -233,10 +233,18 @@ const GABRIELA_DEMO_SERVICOS: Array<Omit<Servico, 'id'>> = [
   { nome: 'Designer de sobrancelha masculino', preco: 60, duracaoMinutos: 30, ativo: true },
 ];
 
+export interface DemoPresetOverrides {
+  subtitulo?: string;
+  bio?: string;
+  ig?: string;
+  foto?: string;
+}
+
 export function buildDemoPreset(
   nichoRaw?: string | null,
   nomeCustom?: string | null,
-  coresCustom?: Partial<StudioCores>
+  coresCustom?: Partial<StudioCores>,
+  overrides?: DemoPresetOverrides
 ): DemoPresetData {
   const nicho = normalizeNicho(nichoRaw);
   const config = NICHO_CONFIGS[nicho];
@@ -256,6 +264,18 @@ export function buildDemoPreset(
     ? { primaria: '#1B1815', secundaria: '#DFC286', fundo: '#F4EDE3' }
     : config.cores;
 
+  const cleanIg = overrides?.ig?.trim().replace(/^@+/, '') || '';
+  const linksBio = config.linksBio.map((l) => {
+    if (l.tipo === 'instagram' && cleanIg) {
+      return {
+        ...l,
+        descricao: `Veja trabalhos reais, avaliações e novidades em @${cleanIg}.`,
+        url: `https://instagram.com/${cleanIg}`,
+      };
+    }
+    return { ...l };
+  });
+
   const studio: Studio = {
     id: studioId,
     nome,
@@ -263,18 +283,23 @@ export function buildDemoPreset(
     dominioProprio: null,
     ownerId: 'demo-admin-uid',
     nicho,
-    subtitulo: isGabrielaDemo ? 'Realce sua Beleza' : config.subtitulo,
-    bio: isGabrielaDemo
-      ? 'Atendimento com horário marcado em cílios e sobrancelhas · Cascavel/PR.'
-      : config.bio,
+    subtitulo:
+      overrides?.subtitulo?.trim() || (isGabrielaDemo ? 'Realce sua Beleza' : config.subtitulo),
+    bio:
+      overrides?.bio?.trim() ||
+      (isGabrielaDemo
+        ? 'Atendimento com horário marcado em cílios e sobrancelhas · Cascavel/PR.'
+        : config.bio),
     logoUrl: isGabrielaDemo ? '/studios/studiogabrielacordeiro/logo.png' : '',
-    fotoCapaUrl: isGabrielaDemo ? '/studios/studiogabrielacordeiro/capa.jpg' : config.fotoCapaUrl,
+    fotoCapaUrl:
+      overrides?.foto?.trim() ||
+      (isGabrielaDemo ? '/studios/studiogabrielacordeiro/capa.jpg' : config.fotoCapaUrl),
     cores: {
       primaria: coresCustom?.primaria || defaultCores.primaria,
       secundaria: coresCustom?.secundaria || defaultCores.secundaria,
       fundo: coresCustom?.fundo || defaultCores.fundo,
     },
-    linksBio: config.linksBio.map((l) => ({ ...l })),
+    linksBio,
     expediente: JSON.parse(JSON.stringify(DEFAULT_EXPEDIENTE)) as Expediente,
     intervaloGradeMinutos: 30,
     adminFcmTokens: [],

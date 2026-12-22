@@ -21,6 +21,14 @@
       "destination": "/index.html"
     },
     {
+      "source": "/demo/apresentacao/",
+      "destination": "/api/og-page?slug=demo&mode=public"
+    },
+    {
+      "source": "/demo/apresentacao",
+      "destination": "/api/og-page?slug=demo&mode=public"
+    },
+    {
       "source": "/:slug([a-zA-Z0-9_-]+)/admin/",
       "destination": "/api/og-page?slug=:slug&mode=admin"
     },

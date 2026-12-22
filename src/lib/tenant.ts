@@ -76,12 +76,14 @@ export function parseTenantLocation(
     return { kind: 'super_admin' };
   }
 
-  // 4. Modo demonstração (/demo ou /demo/admin)
+  // 4. Modo demonstração (/demo, /demo/admin ou /demo/apresentacao)
   if (segments[0].toLowerCase() === 'demo') {
     const params = new URLSearchParams(search);
     const nome = params.get('nome')?.trim() || '';
     const nicho = normalizeNicho(params.get('nicho'));
-    const isAdmin = segments[1]?.toLowerCase() === 'admin';
+    const sub = segments[1]?.toLowerCase();
+    const mode =
+      sub === 'apresentacao' ? 'present' : sub === 'admin' ? 'admin' : 'public';
 
     const primaria = parseHexParam(params.get('primaria'));
     const secundaria = parseHexParam(params.get('secundaria'));
@@ -95,12 +97,25 @@ export function parseTenantLocation(
         }
       : undefined;
 
+    const subtitulo = params.get('subtitulo')?.trim() || '';
+    const bio = params.get('bio')?.trim() || '';
+    const ig = (params.get('ig') || '').trim().replace(/^@+/, '');
+    const fotoRaw = params.get('foto')?.trim() || '';
+    const foto =
+      fotoRaw.startsWith('https://') || fotoRaw.startsWith('http://') || fotoRaw.startsWith('/')
+        ? fotoRaw
+        : '';
+
     return {
       kind: 'demo',
       nome,
       nicho,
       ...(cores ? { cores } : {}),
-      mode: isAdmin ? 'admin' : 'public',
+      ...(subtitulo ? { subtitulo } : {}),
+      ...(bio ? { bio } : {}),
+      ...(ig ? { ig } : {}),
+      ...(foto ? { foto } : {}),
+      mode,
     };
   }
 
@@ -164,7 +179,7 @@ export function buildManifestUrl(
     params.set('mode', resolution.mode);
   } else if (resolution.kind === 'demo') {
     params.set('slug', 'demo');
-    params.set('mode', resolution.mode);
+    params.set('mode', resolution.mode === 'present' ? 'public' : resolution.mode);
     const searchParams = new URLSearchParams(search);
     if (searchParams.get('nome')) params.set('nome', searchParams.get('nome')!);
     if (searchParams.get('nicho')) params.set('nicho', searchParams.get('nicho')!);

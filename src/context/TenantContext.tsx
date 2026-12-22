@@ -134,7 +134,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     if (resolution.kind === 'super_admin') return 'super_admin';
     if (resolution.kind === 'custom_domain') return `domain:${resolution.hostname}`;
     if (resolution.kind === 'slug') return `slug:${resolution.slug}`;
-    return `demo:${resolution.nicho}:${resolution.nome}:${resolution.cores?.primaria || ''}:${resolution.cores?.secundaria || ''}:${resolution.cores?.fundo || ''}`;
+    return `demo:${resolution.nicho}:${resolution.nome}:${resolution.cores?.primaria || ''}:${resolution.cores?.secundaria || ''}:${resolution.cores?.fundo || ''}:${resolution.subtitulo || ''}:${resolution.bio || ''}:${resolution.ig || ''}:${resolution.foto || ''}`;
   }, [resolution]);
 
   const loadResolvedTenant = useCallback(
@@ -151,7 +151,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (resolution.kind === 'demo') {
-        const preset = buildDemoPreset(resolution.nicho, resolution.nome, resolution.cores);
+        const preset = buildDemoPreset(resolution.nicho, resolution.nome, resolution.cores, {
+          subtitulo: resolution.subtitulo,
+          bio: resolution.bio,
+          ig: resolution.ig,
+          foto: resolution.foto,
+        });
         setStudio(preset.studio);
         setServicos(preset.servicos);
         setDemoDisponibilidade(preset.disponibilidadePorDia);

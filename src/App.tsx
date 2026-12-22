@@ -3,6 +3,7 @@ import { BrowserRouter, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { TenantProvider, useTenant } from './context/TenantContext';
 import { AdminStudioApp } from './pages/AdminStudioApp';
+import { DemoPresentationApp } from './pages/DemoPresentationApp';
 import { LandingPage } from './pages/LandingPage';
 import { PublicStudioApp } from './pages/PublicStudioApp';
 import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
@@ -24,6 +25,10 @@ function TenantRouterView() {
 
   if (resolution.kind === 'super_admin') {
     return <SuperAdminDashboard />;
+  }
+
+  if (resolution.kind === 'demo' && resolution.mode === 'present') {
+    return <DemoPresentationApp />;
   }
 
   if (resolution.mode === 'admin') {
