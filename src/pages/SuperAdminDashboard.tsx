@@ -10,11 +10,13 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
+import { PwaInstallBanner } from '../components/PwaInstallBanner';
 import { MasterBillingConfigModal } from '../components/master/MasterBillingConfigModal';
 import { MasterLoginGate } from '../components/master/MasterLoginGate';
 import { MasterNewStudioModal } from '../components/master/MasterNewStudioModal';
 import { MasterStudioDrawer } from '../components/master/MasterStudioDrawer';
 import { useAuth } from '../context/AuthContext';
+import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
 import { isSuperAdminEmail } from '../lib/adminAccess';
 import {
   callSuperAdminObterConfigBilling,
@@ -49,6 +51,8 @@ const DEFAULT_BILLING_CONFIG: SaasConfigBilling = {
 export function SuperAdminDashboard() {
   const { user, logout } = useAuth();
   const isSuperAdmin = isSuperAdminEmail(user?.email);
+
+  useDynamicPwaMeta({ kind: 'super_admin' }, null, 'master');
 
   const [studios, setStudios] = useState<Studio[]>([]);
   const [assinaturas, setAssinaturas] = useState<Record<string, SaasAssinatura>>({});
@@ -228,6 +232,7 @@ export function SuperAdminDashboard() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 pt-6 sm:px-6">
+        <PwaInstallBanner studioName="Agenda na Bio" mode="master" compact />
         {!loading && (!billingConfig.apiKeyConfigurada || !billingConfig.infinitepayHandle) && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
             <div className="flex items-start gap-2.5">

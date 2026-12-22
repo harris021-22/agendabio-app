@@ -186,7 +186,7 @@ export function buildManifestUrl(
     if (searchParams.get('primaria')) params.set('primaria', searchParams.get('primaria')!);
     if (searchParams.get('fundo')) params.set('fundo', searchParams.get('fundo')!);
   } else if (resolution.kind === 'super_admin') {
-    params.set('mode', 'admin');
+    params.set('mode', 'master');
   } else {
     params.set('mode', 'public');
   }

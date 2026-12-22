@@ -8,7 +8,43 @@ import {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const rawHost = String(req.query.host || '').toLowerCase().trim();
   const rawSlug = String(req.query.slug || '').toLowerCase().trim();
-  const mode = String(req.query.mode || 'public').toLowerCase() === 'admin' ? 'admin' : 'public';
+  const rawMode = String(req.query.mode || 'public').toLowerCase().trim();
+  const isMaster = rawMode === 'master' || rawSlug === 'master';
+  const mode = rawMode === 'admin' ? 'admin' : 'public';
+
+  if (isMaster) {
+    const manifest = {
+      id: '/master?pwa=master',
+      name: 'Agenda na Bio · Master',
+      short_name: 'Master Bio',
+      description: 'Painel Master SaaS — Controle de clientes, assinaturas e pagamentos.',
+      start_url: '/master',
+      scope: '/master',
+      display: 'standalone',
+      orientation: 'portrait',
+      background_color: '#FAF8F6',
+      theme_color: '#18181b',
+      lang: 'pt-BR',
+      icons: [
+        {
+          src: '/icons/admin-icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: '/icons/admin-icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ],
+    };
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=300');
+    return res.status(200).send(JSON.stringify(manifest));
+  }
   const demoNome = String(req.query.nome || '').trim();
   const demoNicho = String(req.query.nicho || 'cilios').toLowerCase().trim();
   const rawPrimaria = String(req.query.primaria || '').trim();

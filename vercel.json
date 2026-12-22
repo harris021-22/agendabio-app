@@ -13,8 +13,12 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/master/",
+      "destination": "/api/og-page?mode=master"
+    },
+    {
       "source": "/master",
-      "destination": "/index.html"
+      "destination": "/api/og-page?mode=master"
     },
     {
       "source": "/master/(.*)",

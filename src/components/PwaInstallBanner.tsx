@@ -10,7 +10,7 @@ import type { AppMode } from '../types/domain';
 
 interface PwaInstallBannerProps {
   studioName: string;
-  mode: AppMode;
+  mode: AppMode | 'master';
   compact?: boolean;
 }
 
@@ -57,7 +57,12 @@ export function PwaInstallBanner({
 
   if (standalone || installed || dismissed) return null;
 
-  const appLabel = mode === 'admin' ? `Admin - ${studioName}` : studioName;
+  const appLabel =
+    mode === 'master'
+      ? 'Agenda na Bio · Master'
+      : mode === 'admin'
+        ? `Admin - ${studioName}`
+        : studioName;
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {
@@ -86,12 +91,18 @@ export function PwaInstallBanner({
           </div>
           <div className="min-w-0">
             <p className="text-sm font-semibold leading-snug text-zinc-900">
-              {mode === 'admin' ? 'Instalar app admin' : 'Instalar app'}
+              {mode === 'master'
+                ? 'Instalar app Master'
+                : mode === 'admin'
+                  ? 'Instalar app admin'
+                  : 'Instalar app'}
             </p>
             <p className="text-xs leading-snug text-zinc-500">
-              {mode === 'admin'
-                ? 'Atalho do painel no celular'
-                : 'Acesso rápido na tela inicial'}
+              {mode === 'master'
+                ? 'Atalho do painel SaaS na tela inicial'
+                : mode === 'admin'
+                  ? 'Atalho do painel no celular'
+                  : 'Acesso rápido na tela inicial'}
             </p>
           </div>
         </div>

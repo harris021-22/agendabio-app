@@ -36,8 +36,13 @@ if (typeof window !== 'undefined') {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => {
       const path = window.location.pathname;
+      const isMasterRoute = /^\/master(\/|$)/.test(path);
       const isAdminRoute = /\/admin\/?$/.test(path);
-      if (isAdminRoute) {
+      if (isMasterRoute) {
+        navigator.serviceWorker
+          .register('/sw-admin.js', { scope: '/master' })
+          .catch(() => {});
+      } else if (isAdminRoute) {
         const adminScope = path.endsWith('/') ? path : `${path}/`;
         navigator.serviceWorker
           .register('/sw-admin.js', { scope: adminScope })

@@ -6,7 +6,7 @@ import type { AppMode, Studio, TenantResolution } from '../types/domain';
 export function useDynamicPwaMeta(
   resolution: TenantResolution,
   studio: Studio | null,
-  mode: AppMode
+  mode: AppMode | 'master'
 ): void {
   const location = useLocation();
 
@@ -21,30 +21,36 @@ export function useDynamicPwaMeta(
       manifestLink.setAttribute('href', manifestHref);
     }
 
-    const themeColor = studio?.cores?.primaria || '#18181b';
+    const isMaster = mode === 'master';
+    const themeColor = isMaster ? '#18181b' : studio?.cores?.primaria || '#18181b';
     const themeMeta = document.getElementById('dynamic-theme-color') as HTMLMetaElement | null;
     if (themeMeta && themeMeta.content !== themeColor) {
       themeMeta.content = themeColor;
     }
 
-    const appTitle = studio
-      ? mode === 'admin'
-        ? `Admin - ${studio.nome}`
-        : studio.nome
-      : 'Agenda na Bio';
+    const appTitle = isMaster
+      ? 'Agenda na Bio · Master'
+      : studio
+        ? mode === 'admin'
+          ? `Admin - ${studio.nome}`
+          : studio.nome
+        : 'Agenda na Bio';
+
+    const appleAppTitle = isMaster ? 'Master Bio' : appTitle;
 
     if (document.title !== appTitle) {
       document.title = appTitle;
     }
 
     const appleTitle = document.getElementById('dynamic-apple-title') as HTMLMetaElement | null;
-    if (appleTitle && appleTitle.content !== appTitle) {
-      appleTitle.content = appTitle;
+    if (appleTitle && appleTitle.content !== appleAppTitle) {
+      appleTitle.content = appleAppTitle;
     }
 
     const baseIcon = studio?.logoUrl?.trim() || '/icons/icon-192.png';
-    const iconHref =
-      mode === 'admin'
+    const iconHref = isMaster
+      ? '/icons/admin-icon-512.png'
+      : mode === 'admin'
         ? baseIcon.endsWith('/logo.png')
           ? baseIcon.replace(/\/logo\.png$/, '/admin-logo.png')
           : '/icons/admin-icon-512.png'

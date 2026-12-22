@@ -28,7 +28,9 @@ function getRequestOrigin(req: VercelRequest): string {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const origin = getRequestOrigin(req);
   const rawSlug = String(req.query.slug || '').toLowerCase().trim();
-  const mode = String(req.query.mode || 'public').toLowerCase() === 'admin' ? 'admin' : 'public';
+  const rawMode = String(req.query.mode || 'public').toLowerCase().trim();
+  const isMaster = rawMode === 'master' || rawSlug === 'master';
+  const mode = rawMode === 'admin' ? 'admin' : 'public';
   const demoNome = String(req.query.nome || '').trim();
   const demoNicho = String(req.query.nicho || 'cilios').toLowerCase().trim();
 
@@ -38,6 +40,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(502).send('Erro ao carregar página base.');
   }
   let html = await htmlResp.text();
+
+  if (isMaster) {
+    html = html
+      .replace(/<title>.*?<\/title>/i, '<title>Agenda na Bio · Master</title>')
+      .replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+        '<meta name="description" content="Painel Master SaaS — Controle de clientes, assinaturas e pagamentos." />'
+      )
+      .replace(
+        /<meta\s+name="theme-color"\s+id="dynamic-theme-color"\s+content="[^"]*"\s*\/?>/i,
+        '<meta name="theme-color" id="dynamic-theme-color" content="#18181b" />'
+      )
+      .replace(
+        /<meta\s+name="apple-mobile-web-app-title"\s+id="dynamic-apple-title"\s+content="[^"]*"\s*\/?>/i,
+        '<meta name="apple-mobile-web-app-title" id="dynamic-apple-title" content="Master Bio" />'
+      )
+      .replace(
+        /<link\s+id="dynamic-favicon"\s+rel="icon"\s+type="image\/png"\s+href="[^"]*"\s*\/?>/i,
+        '<link id="dynamic-favicon" rel="icon" type="image/png" href="/icons/admin-icon-192.png" />'
+      )
+      .replace(
+        /<link\s+id="dynamic-apple-icon"\s+rel="apple-touch-icon"\s+href="[^"]*"\s*\/?>/i,
+        '<link id="dynamic-apple-icon" rel="apple-touch-icon" href="/icons/admin-icon-512.png" />'
+      )
+      .replace(
+        /<link\s+rel="manifest"\s+id="dynamic-manifest"\s+href="[^"]*"\s*\/?>/i,
+        '<link rel="manifest" id="dynamic-manifest" href="/api/manifest?mode=master" />'
+      )
+      .replace('</head>', '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=300');
+    return res.status(200).send(html);
+  }
 
   let info: StudioMetaInfo | null = null;
 
