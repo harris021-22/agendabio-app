@@ -115,7 +115,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     [hostname, location.pathname, location.search]
   );
 
-  const isDemo = resolution.kind === 'demo';
+  const isDemo = resolution.kind === 'demo' || resolution.kind === 'landing';
   const basePath = useMemo(() => buildStudioBasePath(resolution), [resolution]);
 
   const [studio, setStudio] = useState<Studio | null>(null);
@@ -130,12 +130,15 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   const [demoAgendamentos, setDemoAgendamentos] = useState<Agendamento[]>([]);
 
   const resolutionKey = useMemo(() => {
-    if (resolution.kind === 'landing') return 'landing';
+    if (resolution.kind === 'landing') {
+      const n = new URLSearchParams(location.search).get('nicho') || 'cilios';
+      return `landing:${n}`;
+    }
     if (resolution.kind === 'super_admin') return 'super_admin';
     if (resolution.kind === 'custom_domain') return `domain:${resolution.hostname}`;
     if (resolution.kind === 'slug') return `slug:${resolution.slug}`;
     return `demo:${resolution.nicho}:${resolution.nome}:${resolution.cores?.primaria || ''}:${resolution.cores?.secundaria || ''}:${resolution.cores?.fundo || ''}:${resolution.subtitulo || ''}:${resolution.bio || ''}:${resolution.ig || ''}:${resolution.foto || ''}`;
-  }, [resolution]);
+  }, [resolution, location.search]);
 
   const loadResolvedTenant = useCallback(
     async (isSilentRefresh = false): Promise<void> => {
@@ -143,9 +146,21 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         setError(null);
       }
 
-      if (resolution.kind === 'landing' || resolution.kind === 'super_admin') {
+      if (resolution.kind === 'super_admin') {
         setStudio(null);
         setServicos([]);
+        setLoading(false);
+        return;
+      }
+
+      if (resolution.kind === 'landing') {
+        const nichoParam = new URLSearchParams(location.search).get('nicho');
+        const preset = buildDemoPreset(nichoParam, '');
+        setStudio(preset.studio);
+        setServicos(preset.servicos);
+        setDemoDisponibilidade(preset.disponibilidadePorDia);
+        setDemoAgendamentos(preset.agendamentos);
+        applyStudioTheme(preset.studio.cores);
         setLoading(false);
         return;
       }
