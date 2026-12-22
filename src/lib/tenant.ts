@@ -35,12 +35,15 @@ export function isMainOrLocalHostname(hostname: string): boolean {
   return MAIN_DOMAINS.some((domain) => host === domain || host === `www.${domain}`);
 }
 
+export const RESERVED_SLUGS = new Set(['demo', 'master', 'api', '__']);
+
 /**
  * Identifica o tenant pela ordem estrita de prioridade:
  * 1. Domínio próprio (hostname diferente do domínio principal e localhost)
- * 2. Modo demonstração (/demo ou /demo/admin)
- * 3. Slug no domínio principal (/:slug ou /:slug/admin)
- * 4. Raiz do domínio principal (landing page)
+ * 2. Dashboard Master (/master)
+ * 3. Modo demonstração (/demo ou /demo/admin)
+ * 4. Slug no domínio principal (/:slug ou /:slug/admin)
+ * 5. Raiz do domínio principal (landing page)
  */
 export function parseTenantLocation(
   hostname: string,
@@ -68,7 +71,12 @@ export function parseTenantLocation(
     return { kind: 'landing' };
   }
 
-  // 3. Modo demonstração (/demo ou /demo/admin)
+  // 3. Dashboard Master (Super Admin SaaS)
+  if (segments[0].toLowerCase() === 'master') {
+    return { kind: 'super_admin' };
+  }
+
+  // 4. Modo demonstração (/demo ou /demo/admin)
   if (segments[0].toLowerCase() === 'demo') {
     const params = new URLSearchParams(search);
     const nome = params.get('nome')?.trim() || '';
@@ -137,6 +145,7 @@ export function buildStudioBasePath(resolution: TenantResolution): string {
   if (resolution.kind === 'custom_domain') return '';
   if (resolution.kind === 'demo') return '/demo';
   if (resolution.kind === 'slug') return `/${resolution.slug}`;
+  if (resolution.kind === 'super_admin') return '/master';
   return '';
 }
 
@@ -161,6 +170,8 @@ export function buildManifestUrl(
     if (searchParams.get('nicho')) params.set('nicho', searchParams.get('nicho')!);
     if (searchParams.get('primaria')) params.set('primaria', searchParams.get('primaria')!);
     if (searchParams.get('fundo')) params.set('fundo', searchParams.get('fundo')!);
+  } else if (resolution.kind === 'super_admin') {
+    params.set('mode', 'admin');
   } else {
     params.set('mode', 'public');
   }

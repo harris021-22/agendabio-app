@@ -219,6 +219,20 @@ export function normalizeNicho(raw: string | null | undefined): StudioNicho {
   return 'cilios';
 }
 
+const GABRIELA_DEMO_SERVICOS: Array<Omit<Servico, 'id'>> = [
+  { nome: 'Volume mega Russo', preco: 250, duracaoMinutos: 150, ativo: true },
+  { nome: 'Volume Russo', preco: 220, duracaoMinutos: 120, ativo: true },
+  { nome: 'Volume Fox', preco: 170, duracaoMinutos: 120, ativo: true },
+  { nome: 'Volume Egípcio W', preco: 160, duracaoMinutos: 120, ativo: true },
+  { nome: 'Volume Brasileiro', preco: 150, duracaoMinutos: 120, ativo: true },
+  { nome: 'Volume Brasileiro fio castanho', preco: 150, duracaoMinutos: 120, ativo: true },
+  { nome: 'Lash lifting', preco: 130, duracaoMinutos: 60, ativo: true },
+  { nome: 'Brow Lamination', preco: 130, duracaoMinutos: 60, ativo: true },
+  { nome: 'Designer simples', preco: 40, duracaoMinutos: 30, ativo: true },
+  { nome: 'Designer com henna', preco: 60, duracaoMinutos: 45, ativo: true },
+  { nome: 'Designer de sobrancelha masculino', preco: 60, duracaoMinutos: 30, ativo: true },
+];
+
 export function buildDemoPreset(
   nichoRaw?: string | null,
   nomeCustom?: string | null,
@@ -227,14 +241,20 @@ export function buildDemoPreset(
   const nicho = normalizeNicho(nichoRaw);
   const config = NICHO_CONFIGS[nicho];
   const nome = nomeCustom?.trim() ? nomeCustom.trim() : config.nomePadrao;
-  const studioId = `demo-${nicho}`;
+  const isGabrielaDemo = nome.toLowerCase().includes('gabriela');
+  const studioId = isGabrielaDemo ? 'demo-gabriela' : `demo-${nicho}`;
   const today = getBrtDateISO(0);
   const tomorrow = getBrtDateISO(1);
 
-  const servicos: Servico[] = config.servicos.map((s, idx) => ({
+  const sourceServicos = isGabrielaDemo ? GABRIELA_DEMO_SERVICOS : config.servicos;
+  const servicos: Servico[] = sourceServicos.map((s, idx) => ({
     id: `srv-${idx + 1}`,
     ...s,
   }));
+
+  const defaultCores = isGabrielaDemo
+    ? { primaria: '#1B1815', secundaria: '#DFC286', fundo: '#F4EDE3' }
+    : config.cores;
 
   const studio: Studio = {
     id: studioId,
@@ -243,14 +263,16 @@ export function buildDemoPreset(
     dominioProprio: null,
     ownerId: 'demo-admin-uid',
     nicho,
-    subtitulo: config.subtitulo,
-    bio: config.bio,
-    logoUrl: '',
-    fotoCapaUrl: config.fotoCapaUrl,
+    subtitulo: isGabrielaDemo ? 'Realce sua Beleza' : config.subtitulo,
+    bio: isGabrielaDemo
+      ? 'Atendimento com horário marcado em cílios e sobrancelhas · Cascavel/PR.'
+      : config.bio,
+    logoUrl: isGabrielaDemo ? '/studios/studiogabrielacordeiro/logo.png' : '',
+    fotoCapaUrl: isGabrielaDemo ? '/studios/studiogabrielacordeiro/capa.jpg' : config.fotoCapaUrl,
     cores: {
-      primaria: coresCustom?.primaria || config.cores.primaria,
-      secundaria: coresCustom?.secundaria || config.cores.secundaria,
-      fundo: coresCustom?.fundo || config.cores.fundo,
+      primaria: coresCustom?.primaria || defaultCores.primaria,
+      secundaria: coresCustom?.secundaria || defaultCores.secundaria,
+      fundo: coresCustom?.fundo || defaultCores.fundo,
     },
     linksBio: config.linksBio.map((l) => ({ ...l })),
     expediente: JSON.parse(JSON.stringify(DEFAULT_EXPEDIENTE)) as Expediente,

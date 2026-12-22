@@ -2,6 +2,8 @@ node_modules
 dist
 functions/lib
 functions/node_modules
+functions/.env
+functions/.env.local
 .env
 .env.local
 service-account.json

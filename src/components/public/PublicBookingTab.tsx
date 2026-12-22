@@ -1,15 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  Bell,
-  CalendarCheck,
-  Check,
-  Clock,
-  Loader2,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowLeft, Bell, CalendarCheck, Check, Clock, Loader2, Search, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTenant } from '../../context/TenantContext';
+import type { BookingUiStyle } from '../../lib/bookingTimeline';
 import { requestFcmToken } from '../../lib/firebase';
 import {
   formatCurrencyBRL,
@@ -28,6 +21,8 @@ import {
 import type { BookingStep } from '../../lib/navigationState';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import { AuthModal } from './AuthModal';
+import { EditorialDateTimePicker } from './EditorialDateTimePicker';
+import { TimelineDateTimePicker } from './TimelineDateTimePicker';
 import type { DisponibilidadeDia, Servico, Studio, UsuarioProfile } from '../../types/domain';
 
 interface BookingDraft {
@@ -60,6 +55,7 @@ interface PublicBookingTabProps {
   studio: Studio;
   servicos: Servico[];
   isDemo: boolean;
+  uiStyle?: BookingUiStyle;
   step: BookingStep;
   onChangeStep: (nextStep: BookingStep, options?: { replace?: boolean }) => void;
   onStepBack: () => void;
@@ -72,6 +68,7 @@ export function PublicBookingTab({
   studio,
   servicos,
   isDemo,
+  uiStyle = 'editorial',
   step,
   onChangeStep,
   onStepBack,
@@ -176,6 +173,7 @@ export function PublicBookingTab({
   }, [dayOptions, monthOptions, selectedDate, activeMonth]);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [serviceSearch, setServiceSearch] = useState('');
   const [whatsappInput, setWhatsappInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -187,6 +185,12 @@ export function PublicBookingTab({
     () => activeServicos.filter((s) => selectedIds.includes(s.id)),
     [activeServicos, selectedIds]
   );
+
+  const visibleServicos = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    if (!q || uiStyle !== 'timeline') return activeServicos;
+    return activeServicos.filter((s) => s.nome.toLowerCase().includes(q));
+  }, [activeServicos, serviceSearch, uiStyle]);
 
   // Se recarregar ou abrir link direto em uma etapa avançada sem dados salvos, ajusta de forma segura
   useEffect(() => {
@@ -423,10 +427,50 @@ export function PublicBookingTab({
 
   return (
     <div className="space-y-5 pb-28">
+      {/* Barra de progresso para opções Editorial e Linha do Tempo */}
+      {uiStyle !== 'atual' && (
+        <div className="flex items-center gap-2">
+          {(
+            [
+              ['services', '1. Serviços'],
+              ['datetime', '2. Data & Hora'],
+              ['confirm', '3. Confirmar'],
+            ] as const
+          ).map(([key, label], idx) => {
+            const order = { services: 0, datetime: 1, confirm: 2, success: 3 };
+            const active = order[step] >= idx;
+            return (
+              <div key={key} className="flex-1">
+                <div
+                  className="h-1 rounded-full transition-surface"
+                  style={{
+                    backgroundColor: active ? 'var(--studio-primary)' : '#e4e4e7',
+                  }}
+                />
+                <p
+                  className={`mt-1 text-[10px] font-semibold ${
+                    active ? 'text-zinc-900' : 'text-zinc-400'
+                  }`}
+                >
+                  {label}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Cabeçalho contextual do passo */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-bold text-zinc-900">
+          <h2
+            className={
+              uiStyle === 'editorial'
+                ? 'font-editorial text-[28px] font-semibold leading-tight'
+                : 'text-lg font-bold text-zinc-900'
+            }
+            style={uiStyle === 'editorial' ? { color: 'var(--studio-primary)' } : undefined}
+          >
             {step === 'services' && 'Escolha os serviços'}
             {step === 'datetime' && 'Escolha data e horário'}
             {step === 'confirm' && 'Revise seu agendamento'}
@@ -462,26 +506,51 @@ export function PublicBookingTab({
       {/* Passo 1: Seleção de serviços */}
       {step === 'services' && (
         <div className="space-y-2.5">
-          {activeServicos.length === 0 ? (
+          {uiStyle === 'timeline' && (
+            <div className="relative mb-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={serviceSearch}
+                onChange={(e) => setServiceSearch(e.target.value)}
+                placeholder="Filtrar procedimentos..."
+                className="w-full rounded-2xl border border-zinc-200 bg-white py-2.5 pr-4 pl-10 text-sm outline-none focus:border-zinc-900"
+              />
+            </div>
+          )}
+
+          {visibleServicos.length === 0 ? (
             <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center text-sm text-zinc-500">
-              Nenhum serviço ativo disponível no momento.
+              {serviceSearch.trim()
+                ? `Nenhum serviço encontrado para “${serviceSearch}”.`
+                : 'Nenhum serviço ativo disponível no momento.'}
             </div>
           ) : (
-            activeServicos.map((srv) => {
+            visibleServicos.map((srv) => {
               const selected = selectedIds.includes(srv.id);
               return (
                 <button
                   key={srv.id}
                   type="button"
                   onClick={() => toggleService(srv.id)}
-                  className="transition-surface flex w-full items-center justify-between gap-4 rounded-2xl border bg-white p-4 text-left active:scale-[0.995]"
+                  className={`transition-surface flex w-full items-center justify-between gap-4 border bg-white p-4 text-left active:scale-[0.995] ${
+                    uiStyle === 'editorial' ? 'bio-card-shadow rounded-[24px]' : 'rounded-2xl'
+                  }`}
                   style={{
                     borderColor: selected ? 'var(--studio-primary)' : '#e4e4e7',
                     backgroundColor: selected ? 'var(--studio-secondary)' : '#ffffff',
                   }}
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-zinc-900">{srv.nome}</p>
+                    <p
+                      className={
+                        uiStyle === 'editorial'
+                          ? 'font-editorial text-[21px] font-semibold leading-tight text-zinc-900'
+                          : 'text-sm font-semibold text-zinc-900'
+                      }
+                    >
+                      {srv.nome}
+                    </p>
                     {srv.descricao && (
                       <p className="mt-0.5 text-xs text-zinc-500">{srv.descricao}</p>
                     )}
@@ -514,7 +583,48 @@ export function PublicBookingTab({
       )}
 
       {/* Passo 2: Data + Grade de horários ao vivo */}
-      {step === 'datetime' && (
+      {step === 'datetime' && uiStyle === 'editorial' && (
+        <EditorialDateTimePicker
+          dayOptions={dayOptions}
+          monthOptions={monthOptions}
+          effectiveMonthKey={effectiveMonthKey}
+          onChangeMonth={setActiveMonth}
+          selectedDate={selectedDate}
+          onSelectDate={(dateStr, monthKey) => {
+            setSelectedDate(dateStr);
+            setActiveMonth(monthKey);
+            setSelectedTime('');
+          }}
+          selectedTime={selectedTime}
+          onSelectTime={setSelectedTime}
+          availableSlots={availableSlots}
+          disponibilidade={disponibilidade}
+          loadingSlots={loadingSlots}
+          totalDuracao={totalDuracao}
+        />
+      )}
+
+      {step === 'datetime' && uiStyle === 'timeline' && (
+        <TimelineDateTimePicker
+          dayOptions={dayOptions}
+          selectedDate={selectedDate}
+          onSelectDate={(dateStr, monthKey) => {
+            setSelectedDate(dateStr);
+            setActiveMonth(monthKey);
+            setSelectedTime('');
+          }}
+          selectedTime={selectedTime}
+          onSelectTime={setSelectedTime}
+          expediente={studio.expediente}
+          intervaloGradeMinutos={studio.intervaloGradeMinutos || 30}
+          totalDuracao={totalDuracao}
+          disponibilidade={disponibilidade}
+          availableSlots={availableSlots}
+          loadingSlots={loadingSlots}
+        />
+      )}
+
+      {step === 'datetime' && uiStyle === 'atual' && (
         <div className="space-y-4">
           {monthOptions.length > 1 && (
             <div className="flex flex-wrap items-center gap-2">
@@ -629,16 +739,40 @@ export function PublicBookingTab({
       {/* Passo 3: Revisão final */}
       {step === 'confirm' && (
         <div className="space-y-4">
-          <div className="rounded-3xl border border-zinc-200 bg-white p-5 space-y-4">
+          <div
+            className={`space-y-4 border bg-white p-5 ${
+              uiStyle === 'editorial'
+                ? 'bio-card-shadow rounded-[28px] border-white/95'
+                : 'rounded-3xl border-zinc-200'
+            }`}
+          >
             <div>
               <p className="text-xs font-medium text-zinc-500">Data e horário</p>
-              <p className="mt-0.5 text-base font-bold capitalize text-zinc-900">
+              <p
+                className={
+                  uiStyle === 'editorial'
+                    ? 'font-editorial mt-0.5 text-2xl font-semibold capitalize text-zinc-900'
+                    : 'mt-0.5 text-base font-bold capitalize text-zinc-900'
+                }
+              >
                 {formatDatePtLong(selectedDate)}
               </p>
-              <p className="tabular-nums text-sm text-zinc-700">
-                {selectedTime} às {minutesToTime(timeToMinutes(selectedTime) + totalDuracao)} (
-                {formatDurationPt(totalDuracao)})
-              </p>
+              {uiStyle === 'timeline' ? (
+                <div className="mt-2 flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                  <span className="tabular-nums rounded-lg bg-zinc-100 px-2 py-1">{selectedTime}</span>
+                  <span className="h-px flex-1 border-t border-dashed border-zinc-300" />
+                  <span className="text-[11px] text-zinc-500">{formatDurationPt(totalDuracao)}</span>
+                  <span className="h-px flex-1 border-t border-dashed border-zinc-300" />
+                  <span className="tabular-nums rounded-lg bg-zinc-100 px-2 py-1">
+                    {minutesToTime(timeToMinutes(selectedTime) + totalDuracao)}
+                  </span>
+                </div>
+              ) : (
+                <p className="tabular-nums text-sm text-zinc-700">
+                  {selectedTime} às {minutesToTime(timeToMinutes(selectedTime) + totalDuracao)} (
+                  {formatDurationPt(totalDuracao)})
+                </p>
+              )}
             </div>
 
             <div className="border-t border-zinc-100 pt-3">

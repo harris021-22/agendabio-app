@@ -4,15 +4,17 @@ import { useTenant } from '../../context/TenantContext';
 import { requestFcmToken } from '../../lib/firebase';
 import { BrandColorPicker } from '../BrandColorPicker';
 import { PwaInstallBanner } from '../PwaInstallBanner';
-import type { LinkBio, LinkBioTipo, Studio } from '../../types/domain';
+import { AdminSubscriptionCard } from './AdminSubscriptionCard';
+import type { LinkBio, LinkBioTipo, MinhaAssinaturaResumo, Studio } from '../../types/domain';
 
 interface AdminConfigTabProps {
   studio: Studio;
   isDemo: boolean;
+  demoResumo?: MinhaAssinaturaResumo;
 }
 
-export function AdminConfigTab({ studio, isDemo }: AdminConfigTabProps) {
-  const { atualizarStudio, salvarAdminFcmToken } = useTenant();
+export function AdminConfigTab({ studio, isDemo, demoResumo }: AdminConfigTabProps) {
+  const { atualizarStudio, salvarAdminFcmToken, refreshStudio } = useTenant();
 
   const [nome, setNome] = useState(studio.nome);
   const [subtitulo, setSubtitulo] = useState(studio.subtitulo || '');
@@ -91,6 +93,13 @@ export function AdminConfigTab({ studio, isDemo }: AdminConfigTabProps) {
 
   return (
     <div className="space-y-5 pb-24">
+      {(!isDemo || demoResumo) && (
+        <AdminSubscriptionCard
+          studio={studio}
+          onStatusChanged={refreshStudio}
+          demoResumo={demoResumo}
+        />
+      )}
       <PwaInstallBanner studioName={studio.nome} mode="admin" />
 
       {/* Card de Notificações Push da Administradora */}

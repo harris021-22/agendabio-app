@@ -23,6 +23,30 @@ service cloud.firestore {
       );
     }
 
+    function isStudioBlocked(studioId) {
+      return get(/databases/$(database)/documents/studios/$(studioId)).data.get('acessoStatus', 'ativo') == 'bloqueado';
+    }
+
+    // Configurações privadas do SaaS (somente Super Admin)
+    match /saasConfig/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // Assinaturas e faturas privadas do SaaS (somente Super Admin)
+    // A dona do estúdio consulta apenas seu resumo sanitizado via Callable Cloud Function.
+    match /saasAssinaturas/{studioId} {
+      allow read, write: if isSuperAdmin();
+
+      match /faturas/{faturaId} {
+        allow read, write: if isSuperAdmin();
+      }
+    }
+
+    // Índice interno de faturas por orderNsu (uso exclusivo do Admin SDK nas Cloud Functions)
+    match /saasFaturasIndex/{orderNsu} {
+      allow read, write: if false;
+    }
+
     // Perfis de usuárias/clientes (acesso exclusivo ao próprio UID)
     match /usuarios/{uid} {
       allow read, write: if isSignedIn() && request.auth.uid == uid;
@@ -33,16 +57,28 @@ service cloud.firestore {
       // Leitura pública para resolver slug/domínio e renderizar Link na Bio
       allow read: if true;
 
-      // Apenas a dona (ownerId) pode atualizar o estúdio, sem alterar ownerId, slug ou dominioProprio
-      allow update: if isStudioOwner(studioId)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'slug', 'dominioProprio']);
+      // Apenas Super Admin cria ou remove estúdios
+      allow create, delete: if isSuperAdmin();
 
-      allow create, delete: if false;
+      // Dona ativa pode atualizar perfil/configurações, sem alterar campos reservados de acesso/domínio
+      allow update: if isSuperAdmin() || (
+        isStudioOwner(studioId)
+        && !isStudioBlocked(studioId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'ownerId',
+          'slug',
+          'dominioProprio',
+          'acessoStatus',
+          'acessoProrrogacaoAte',
+          'acessoBloquearBio',
+          'acessoAvisoAdmin'
+        ])
+      );
 
       // Catálogo de serviços do estúdio
       match /servicos/{servicoId} {
         allow read: if true;
-        allow create, update, delete: if isStudioOwner(studioId);
+        allow create, update, delete: if isSuperAdmin() || (isStudioOwner(studioId) && !isStudioBlocked(studioId));
       }
 
       // Documento único por dia (YYYY-MM-DD): leitura pública em tempo real, escrita apenas via Cloud Functions
@@ -59,10 +95,13 @@ service cloud.firestore {
         // Criação e cancelamento ocorrem exclusivamente via Callable Cloud Functions com runTransaction
         allow create, delete: if false;
 
-        // Dona pode marcar apenas status = 'concluido' diretamente
-        allow update: if isStudioOwner(studioId)
+        // Dona ativa pode marcar apenas status = 'concluido' diretamente
+        allow update: if isSuperAdmin() || (
+          isStudioOwner(studioId)
+          && !isStudioBlocked(studioId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-          && request.resource.data.status == 'concluido';
+          && request.resource.data.status == 'concluido'
+        );
       }
     }
   }

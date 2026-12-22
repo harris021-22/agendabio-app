@@ -86,8 +86,21 @@ interface TenantContextValue {
   atualizarServico: (servicoId: string, payload: Partial<Omit<Servico, 'id'>>) => Promise<void>;
   excluirServico: (servicoId: string) => Promise<void>;
   atualizarStudio: (
-    payload: Partial<Omit<Studio, 'id' | 'ownerId' | 'slug' | 'dominioProprio'>>
+    payload: Partial<
+      Omit<
+        Studio,
+        | 'id'
+        | 'ownerId'
+        | 'slug'
+        | 'dominioProprio'
+        | 'acessoStatus'
+        | 'acessoProrrogacaoAte'
+        | 'acessoBloquearBio'
+        | 'acessoAvisoAdmin'
+      >
+    >
   ) => Promise<void>;
+  refreshStudio: () => Promise<void>;
   salvarAdminFcmToken: (token: string) => Promise<void>;
 }
 
@@ -118,19 +131,19 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 
   const resolutionKey = useMemo(() => {
     if (resolution.kind === 'landing') return 'landing';
+    if (resolution.kind === 'super_admin') return 'super_admin';
     if (resolution.kind === 'custom_domain') return `domain:${resolution.hostname}`;
     if (resolution.kind === 'slug') return `slug:${resolution.slug}`;
     return `demo:${resolution.nicho}:${resolution.nome}:${resolution.cores?.primaria || ''}:${resolution.cores?.secundaria || ''}:${resolution.cores?.fundo || ''}`;
   }, [resolution]);
 
-  useEffect(() => {
-    let active = true;
+  const loadResolvedTenant = useCallback(
+    async (isSilentRefresh = false): Promise<void> => {
+      if (!isSilentRefresh) {
+        setError(null);
+      }
 
-    async function resolveTenant() {
-      setError(null);
-
-      if (resolution.kind === 'landing') {
-        if (!active) return;
+      if (resolution.kind === 'landing' || resolution.kind === 'super_admin') {
         setStudio(null);
         setServicos([]);
         setLoading(false);
@@ -139,7 +152,6 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 
       if (resolution.kind === 'demo') {
         const preset = buildDemoPreset(resolution.nicho, resolution.nome, resolution.cores);
-        if (!active) return;
         setStudio(preset.studio);
         setServicos(preset.servicos);
         setDemoDisponibilidade(preset.disponibilidadePorDia);
@@ -150,7 +162,6 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!isFirebaseConfigured) {
-        if (!active) return;
         setStudio(null);
         setServicos([]);
         setError(
@@ -160,43 +171,46 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      setLoading(true);
+      if (!isSilentRefresh) {
+        setLoading(true);
+      }
       try {
         const found =
           resolution.kind === 'custom_domain'
             ? await fetchStudioByHostname(resolution.hostname)
             : await fetchStudioBySlug(resolution.slug);
 
-        if (!active) return;
-
         if (!found) {
           setStudio(null);
           setServicos([]);
           setError('Estabelecimento não encontrado.');
-          setLoading(false);
+          if (!isSilentRefresh) setLoading(false);
           return;
         }
 
         const loadedServicos = await fetchServicosStudio(found.id);
-        if (!active) return;
-
         setStudio(found);
         setServicos(loadedServicos);
         applyStudioTheme(found.cores);
       } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Erro ao carregar estabelecimento.');
+        if (!isSilentRefresh) {
+          setError(err instanceof Error ? err.message : 'Erro ao carregar estabelecimento.');
+        }
       } finally {
-        if (active) setLoading(false);
+        if (!isSilentRefresh) setLoading(false);
       }
-    }
-
-    resolveTenant();
-    return () => {
-      active = false;
-    };
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolutionKey]);
+    [resolutionKey]
+  );
+
+  useEffect(() => {
+    void loadResolvedTenant(false);
+  }, [loadResolvedTenant]);
+
+  const refreshStudio = useCallback(async () => {
+    await loadResolvedTenant(true);
+  }, [loadResolvedTenant]);
 
   useEffect(() => {
     if (studio?.cores) {
@@ -716,7 +730,21 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   );
 
   const atualizarStudio = useCallback(
-    async (payload: Partial<Omit<Studio, 'id' | 'ownerId' | 'slug' | 'dominioProprio'>>) => {
+    async (
+      payload: Partial<
+        Omit<
+          Studio,
+          | 'id'
+          | 'ownerId'
+          | 'slug'
+          | 'dominioProprio'
+          | 'acessoStatus'
+          | 'acessoProrrogacaoAte'
+          | 'acessoBloquearBio'
+          | 'acessoAvisoAdmin'
+        >
+      >
+    ) => {
       if (!studio) return;
       if (!isDemo) {
         await atualizarStudioFirestore(studio.id, payload);
@@ -763,6 +791,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         atualizarServico,
         excluirServico,
         atualizarStudio,
+        refreshStudio,
         salvarAdminFcmToken,
       }}
     >

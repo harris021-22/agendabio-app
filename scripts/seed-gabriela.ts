@@ -63,9 +63,9 @@ async function main() {
       logoUrl: '/studios/studiogabrielacordeiro/logo.png',
       fotoCapaUrl: '/studios/studiogabrielacordeiro/capa.jpg',
       cores: {
-        primaria: '#1F1B18',
-        secundaria: '#F3EAD8',
-        fundo: '#FAF8F4',
+        primaria: '#1B1815',
+        secundaria: '#DFC286',
+        fundo: '#F4EDE3',
       },
       linksBio: [
         {

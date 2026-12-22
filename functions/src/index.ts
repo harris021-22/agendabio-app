@@ -1,8 +1,29 @@
 import * as admin from 'firebase-admin';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { sendPushAndCleanTokens } from './fcm';
+import {
+  checkInfinitePayPayment,
+  createInfinitePayLink,
+  loadInfinitePayConfig,
+} from './infinitepay';
+import {
+  calcularProximoVencimentoAposPagamento,
+  calcularStatusAssinatura,
+  DEFAULT_DIAS_PRORROGACAO,
+  DEFAULT_EXPEDIENTE_PRESET,
+  formatCentavosBRL,
+  formatDateBR,
+  getReferenceMonthBrt,
+  normalizeDiasProrrogacao,
+  normalizeSlug,
+  RESERVED_SLUGS,
+  STUDIO_NICHO_PRESETS,
+  type SaasStatusFinanceiro,
+  type StudioAcessoStatus,
+  type StudioNicho,
+} from './saasBilling';
 import {
   addDaysBrtISO,
   brtDateTimeToTimestamp,
@@ -40,6 +61,46 @@ interface StudioDoc {
   diasAntecedencia?: number;
   horasAntecedenciaAlteracao?: number;
   adminFcmTokens?: string[];
+  acessoStatus?: StudioAcessoStatus;
+  acessoProrrogacaoAte?: string;
+  acessoBloquearBio?: boolean;
+  acessoAvisoAdmin?: string;
+}
+
+interface SaasAssinaturaDoc {
+  studioId: string;
+  plano: string;
+  valorCentavos: number;
+  diaVencimento: number;
+  proximoVencimento: string;
+  diasProrrogacao: number;
+  statusFinanceiro: SaasStatusFinanceiro;
+  autoBloqueioAtivo: boolean;
+  isento?: boolean;
+  contatoDonaNome?: string;
+  contatoDonaWhatsapp?: string;
+  contatoDonaEmail?: string;
+  notasInternas?: string;
+  ultimoAvisoPushKey?: string;
+  ultimoPagamentoEm?: Timestamp;
+  criadoEm?: Timestamp;
+  atualizadoEm?: Timestamp;
+}
+
+function assertStudioAtivo(studio: StudioDoc, isSuperAdmin: boolean): void {
+  if (isSuperAdmin) return;
+  if (studio.acessoStatus === 'bloqueado') {
+    throw new HttpsError(
+      'failed-precondition',
+      'Este estúdio está temporariamente indisponível para novos agendamentos.'
+    );
+  }
+}
+
+function assertSuperAdmin(auth?: { token?: Record<string, unknown> }): void {
+  if (!auth || !isSuperAdminToken(auth.token)) {
+    throw new HttpsError('permission-denied', 'Acesso restrito ao administrador Master.');
+  }
 }
 
 interface ServicoDoc {
@@ -169,10 +230,14 @@ export const criarAgendamento = onCall(
 
   const studio = studioSnap.data() as StudioDoc;
   const resolvedOrigem = origem === 'encaixe_admin' ? 'encaixe_admin' : 'app_cliente';
+  const authToken = request.auth.token as Record<string, unknown>;
+  const isSuper = isSuperAdminToken(authToken);
+
+  assertStudioAtivo(studio, isSuper);
 
   if (
     resolvedOrigem === 'encaixe_admin' &&
-    !isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>)
+    !isStudioAdmin(studio, uid, authToken)
   ) {
     throw new HttpsError('permission-denied', 'Apenas a administradora pode fazer encaixe manual.');
   }
@@ -546,9 +611,10 @@ export const reagendarAgendamento = onCall(
     throw new HttpsError('not-found', 'Estúdio não encontrado.');
   }
   const studio = studioSnap.data() as StudioDoc;
-  const isAdmin = isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>);
-
-  // Pré-carrega novos serviços caso tenham sido enviados
+  const authToken = request.auth.token as Record<string, unknown>;
+  const isSuper = isSuperAdminToken(authToken);
+  assertStudioAtivo(studio, isSuper);
+  const isAdmin = isStudioAdmin(studio, uid, authToken);
   let novosServicosCarregados: Array<{
     id: string;
     nome: string;
@@ -894,7 +960,9 @@ export const bloquearHorarioAdmin = onCall(
     throw new HttpsError('not-found', 'Estúdio não encontrado.');
   }
   const studio = studioSnap.data() as StudioDoc;
-  if (!isStudioAdmin(studio, uid, request.auth.token as Record<string, unknown>)) {
+  const authToken = request.auth.token as Record<string, unknown>;
+  assertStudioAtivo(studio, isSuperAdminToken(authToken));
+  if (!isStudioAdmin(studio, uid, authToken)) {
     throw new HttpsError('permission-denied', 'Apenas a administradora pode bloquear horários.');
   }
 
@@ -1067,5 +1135,1067 @@ export const lembrete30MinScheduler = onSchedule(
 
       await docSnap.ref.update({ lembrete30minEnviado: true });
     }
+  }
+);
+
+
+/**
+ * Helper transacional idempotente para quitar uma fatura, avançar vencimento (+1 mês)
+ * e liberar automaticamente o estúdio (`acessoStatus = 'ativo'`).
+ */
+async function confirmarPagamentoFaturaTx(params: {
+  studioId: string;
+  orderNsu: string;
+  metodo: 'infinitepay' | 'manual_pix' | 'manual_outro';
+  valorCentavosFallback?: number;
+  slugInfinitepay?: string;
+  transactionNsu?: string;
+  receiptUrl?: string;
+  captureMethod?: string;
+  installments?: number;
+  paidAmount?: number;
+  observacao?: string;
+  forcarCriarFaturaSeAusente?: boolean;
+}): Promise<{ alreadyPaid: boolean; novoVencimento?: string; valorCentavos?: number }> {
+  const todayBrt = getTodayBrtISO();
+  const studioRef = db.doc(`studios/${params.studioId}`);
+  const assRef = db.doc(`saasAssinaturas/${params.studioId}`);
+  const faturaRef = db.doc(`saasAssinaturas/${params.studioId}/faturas/${params.orderNsu}`);
+
+  let result: { alreadyPaid: boolean; novoVencimento?: string; valorCentavos?: number } = {
+    alreadyPaid: false,
+  };
+  let pushData: { tokens: string[]; studio: StudioDoc; novoVencimento: string; valorCentavos: number } | null =
+    null;
+
+  await db.runTransaction(async (tx) => {
+    const [studioSnap, assSnap, faturaSnap] = await Promise.all([
+      tx.get(studioRef),
+      tx.get(assRef),
+      tx.get(faturaRef),
+    ]);
+
+    if (!studioSnap.exists || !assSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio ou assinatura não encontrada.');
+    }
+
+    if (faturaSnap.exists && faturaSnap.data()?.status === 'paga') {
+      result = {
+        alreadyPaid: true,
+        novoVencimento: (assSnap.data() as SaasAssinaturaDoc).proximoVencimento,
+        valorCentavos: Number(faturaSnap.data()?.valorCentavos || 0),
+      };
+      return;
+    }
+
+    if (!faturaSnap.exists && !params.forcarCriarFaturaSeAusente) {
+      throw new HttpsError('not-found', 'Fatura não encontrada.');
+    }
+
+    const studio = studioSnap.data() as StudioDoc;
+    const ass = assSnap.data() as SaasAssinaturaDoc;
+    const valorCentavos = Number(
+      faturaSnap.exists
+        ? faturaSnap.data()?.valorCentavos || ass.valorCentavos
+        : params.valorCentavosFallback || ass.valorCentavos || 0
+    );
+
+    const novoVencimento = calcularProximoVencimentoAposPagamento({
+      proximoVencimentoAtual: ass.proximoVencimento || todayBrt,
+      diaVencimento: Number(ass.diaVencimento || Number(todayBrt.slice(8, 10)) || 10),
+      diasProrrogacao: normalizeDiasProrrogacao(ass.diasProrrogacao),
+      todayBrt,
+    });
+
+    const faturaPatch: Record<string, unknown> = {
+      orderNsu: params.orderNsu,
+      studioId: params.studioId,
+      studioNome: studio.nome,
+      referenciaMes: faturaSnap.exists
+        ? String(faturaSnap.data()?.referenciaMes || getReferenceMonthBrt(ass.proximoVencimento || todayBrt))
+        : getReferenceMonthBrt(ass.proximoVencimento || todayBrt),
+      descricao: faturaSnap.exists
+        ? String(faturaSnap.data()?.descricao || `Mensalidade ${studio.nome}`)
+        : `Mensalidade ${studio.nome}`,
+      valorCentavos,
+      status: 'paga',
+      metodo: params.metodo,
+      pagoEm: FieldValue.serverTimestamp(),
+      atualizadoEm: FieldValue.serverTimestamp(),
+    };
+    if (!faturaSnap.exists) faturaPatch.criadoEm = FieldValue.serverTimestamp();
+    if (params.slugInfinitepay) faturaPatch.slugInfinitepay = params.slugInfinitepay;
+    if (params.transactionNsu) faturaPatch.transactionNsu = params.transactionNsu;
+    if (params.receiptUrl) faturaPatch.receiptUrl = params.receiptUrl;
+    if (params.captureMethod) faturaPatch.captureMethod = params.captureMethod;
+    if (typeof params.installments === 'number') faturaPatch.installments = params.installments;
+    if (typeof params.paidAmount === 'number') faturaPatch.paidAmount = params.paidAmount;
+    if (params.observacao?.trim()) faturaPatch.observacao = params.observacao.trim();
+
+    tx.set(faturaRef, faturaPatch, { merge: true });
+
+    tx.update(assRef, {
+      proximoVencimento: novoVencimento,
+      statusFinanceiro: ass.isento ? 'isento' : 'em_dia',
+      ultimoPagamentoEm: FieldValue.serverTimestamp(),
+      ultimoAvisoPushKey: FieldValue.delete(),
+      atualizadoEm: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(studioRef, {
+      acessoStatus: 'ativo',
+      acessoProrrogacaoAte: FieldValue.delete(),
+      acessoAvisoAdmin: FieldValue.delete(),
+    });
+
+    result = { alreadyPaid: false, novoVencimento, valorCentavos };
+    if (Array.isArray(studio.adminFcmTokens) && studio.adminFcmTokens.length > 0) {
+      pushData = {
+        tokens: studio.adminFcmTokens,
+        studio,
+        novoVencimento,
+        valorCentavos,
+      };
+    }
+  });
+
+  if (pushData) {
+    const info = pushData as {
+      tokens: string[];
+      studio: StudioDoc;
+      novoVencimento: string;
+      valorCentavos: number;
+    };
+    const urls = buildStudioUrls(info.studio);
+    await sendPushAndCleanTokens({
+      tokens: info.tokens,
+      title: `Pagamento confirmado — ${info.studio.nome}`,
+      body: `${formatCentavosBRL(info.valorCentavos)} recebido. Próximo vencimento: ${formatDateBR(info.novoVencimento)}.`,
+      url: `${urls.adminUrl}?tab=config`,
+      icon: buildStudioPushIcon(info.studio, 'admin'),
+      tag: `saas-paid-${params.orderNsu}`,
+      cleanupTarget: {
+        docPath: `studios/${params.studioId}`,
+        fieldName: 'adminFcmTokens',
+      },
+    });
+  }
+
+  return result;
+}
+
+/**
+ * 5. obterMinhaAssinatura (Callable)
+ * Retorna resumo sanitizado da assinatura para a dona do estúdio (sem notasInternas).
+ */
+export const obterMinhaAssinatura = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Autenticação necessária.');
+    }
+
+    const { studioId } = (request.data || {}) as { studioId?: string };
+    if (!studioId) {
+      throw new HttpsError('invalid-argument', 'studioId é obrigatório.');
+    }
+
+    const studioSnap = await db.doc(`studios/${studioId}`).get();
+    if (!studioSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio não encontrado.');
+    }
+    const studio = studioSnap.data() as StudioDoc;
+    if (!isStudioAdmin(studio, request.auth.uid, request.auth.token as Record<string, unknown>)) {
+      throw new HttpsError('permission-denied', 'Sem permissão para consultar esta assinatura.');
+    }
+
+    const [assSnap, billingCfg] = await Promise.all([
+      db.doc(`saasAssinaturas/${studioId}`).get(),
+      loadInfinitePayConfig(db),
+    ]);
+
+    const infinitepayPronto = Boolean(billingCfg.apiKeyConfigurada && billingCfg.handle);
+    const acessoStatus: StudioAcessoStatus = studio.acessoStatus || 'ativo';
+
+    if (!assSnap.exists) {
+      return {
+        configurada: false,
+        acessoStatus,
+        acessoBloquearBio: Boolean(studio.acessoBloquearBio),
+        plano: 'Padrão',
+        valorCentavos: 0,
+        diaVencimento: 10,
+        proximoVencimento: '',
+        diasProrrogacao: billingCfg.diasProrrogacaoPadrao || DEFAULT_DIAS_PRORROGACAO,
+        prorrogacaoAte: studio.acessoProrrogacaoAte,
+        diasAtraso: 0,
+        diasRestantesProrrogacao: 0,
+        statusFinanceiro: 'isento' as SaasStatusFinanceiro,
+        isento: true,
+        whatsappSuporte: billingCfg.whatsappSuporte,
+        infinitepayPronto,
+        faturas: [],
+      };
+    }
+
+    const ass = assSnap.data() as SaasAssinaturaDoc;
+    const todayBrt = getTodayBrtISO();
+    const calc = calcularStatusAssinatura({
+      proximoVencimento: ass.proximoVencimento || todayBrt,
+      diasProrrogacao: normalizeDiasProrrogacao(ass.diasProrrogacao),
+      todayBrt,
+      isento: Boolean(ass.isento),
+    });
+
+    const faturasSnap = await db
+      .collection(`saasAssinaturas/${studioId}/faturas`)
+      .orderBy('criadoEm', 'desc')
+      .limit(12)
+      .get();
+
+    const faturas = faturasSnap.docs.map((d) => {
+      const f = d.data() as Record<string, unknown>;
+      const pagoTs = f.pagoEm as Timestamp | undefined;
+      const criadoTs = f.criadoEm as Timestamp | undefined;
+      return {
+        orderNsu: d.id,
+        studioId,
+        referenciaMes: String(f.referenciaMes || ''),
+        descricao: String(f.descricao || ''),
+        valorCentavos: Number(f.valorCentavos || 0),
+        status: String(f.status || 'pendente'),
+        metodo: f.metodo ? String(f.metodo) : undefined,
+        checkoutUrl: f.checkoutUrl ? String(f.checkoutUrl) : undefined,
+        receiptUrl: f.receiptUrl ? String(f.receiptUrl) : undefined,
+        captureMethod: f.captureMethod ? String(f.captureMethod) : undefined,
+        pagoEmMs: pagoTs && typeof pagoTs.toMillis === 'function' ? pagoTs.toMillis() : undefined,
+        criadoEmMs:
+          criadoTs && typeof criadoTs.toMillis === 'function' ? criadoTs.toMillis() : undefined,
+      };
+    });
+
+    return {
+      configurada: true,
+      acessoStatus,
+      acessoBloquearBio: Boolean(studio.acessoBloquearBio),
+      plano: ass.plano || 'Padrão',
+      valorCentavos: Number(ass.valorCentavos || 0),
+      diaVencimento: Number(ass.diaVencimento || 10),
+      proximoVencimento: ass.proximoVencimento || '',
+      diasProrrogacao: normalizeDiasProrrogacao(ass.diasProrrogacao),
+      prorrogacaoAte: studio.acessoProrrogacaoAte || calc.prorrogacaoAte,
+      diasAtraso: calc.diasAtraso,
+      diasRestantesProrrogacao: calc.diasRestantesProrrogacao,
+      statusFinanceiro: ass.statusFinanceiro || calc.statusFinanceiro,
+      isento: Boolean(ass.isento),
+      whatsappSuporte: billingCfg.whatsappSuporte,
+      infinitepayPronto,
+      faturas,
+    };
+  }
+);
+
+/**
+ * 6. criarCheckoutMensalidade (Callable)
+ * Gera link oficial no Checkout Integrado da InfinitePay e registra fatura + índice por orderNsu.
+ */
+export const criarCheckoutMensalidade = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Autenticação necessária.');
+    }
+
+    const { studioId } = (request.data || {}) as { studioId?: string };
+    if (!studioId) {
+      throw new HttpsError('invalid-argument', 'studioId é obrigatório.');
+    }
+
+    const [studioSnap, assSnap, billingCfg] = await Promise.all([
+      db.doc(`studios/${studioId}`).get(),
+      db.doc(`saasAssinaturas/${studioId}`).get(),
+      loadInfinitePayConfig(db),
+    ]);
+
+    if (!studioSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio não encontrado.');
+    }
+    const studio = studioSnap.data() as StudioDoc;
+    if (!isStudioAdmin(studio, request.auth.uid, request.auth.token as Record<string, unknown>)) {
+      throw new HttpsError('permission-denied', 'Sem permissão para gerar cobrança deste estúdio.');
+    }
+
+    if (!assSnap.exists) {
+      throw new HttpsError('failed-precondition', 'Assinatura ainda não configurada para este estúdio.');
+    }
+    const ass = assSnap.data() as SaasAssinaturaDoc;
+    const valorCentavos = Math.round(Number(ass.valorCentavos || 0));
+    if (valorCentavos < 100) {
+      throw new HttpsError('failed-precondition', 'Valor da mensalidade inválido (mínimo R$ 1,00).');
+    }
+
+    if (!billingCfg.apiKeyConfigurada) {
+      throw new HttpsError(
+        'failed-precondition',
+        'INFINITEPAY_API_KEY não configurada no servidor das Cloud Functions.'
+      );
+    }
+    if (!billingCfg.handle) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Configure sua InfiniteTag (handle) no painel /master em Config. InfinitePay antes de gerar links.'
+      );
+    }
+
+    const todayBrt = getTodayBrtISO();
+    const referenciaMes = getReferenceMonthBrt(ass.proximoVencimento || todayBrt);
+    const orderNsu = `ab-${studioId.slice(0, 18)}-${Date.now()}`;
+    const description = `Mensalidade Agenda na Bio (${referenciaMes}) - ${studio.nome}`.slice(0, 100);
+
+    const urls = buildStudioUrls(studio);
+    const redirectUrl = `${urls.adminUrl}?tab=config&pagamento=retorno&order_nsu=${encodeURIComponent(orderNsu)}`;
+
+    let linkResult: { checkoutUrl: string; slug?: string };
+    try {
+      linkResult = await createInfinitePayLink({
+        apiKey: billingCfg.apiKey,
+        handle: billingCfg.handle,
+        orderNsu,
+        description,
+        amountCentavos: valorCentavos,
+        redirectUrl,
+        webhookUrl: billingCfg.webhookUrl,
+        customer: {
+          name: ass.contatoDonaNome || studio.nome,
+          email: ass.contatoDonaEmail || undefined,
+          phone_number: ass.contatoDonaWhatsapp
+            ? `+${ass.contatoDonaWhatsapp.replace(/\D/g, '').replace(/^(?!55)/, '55')}`
+            : undefined,
+        },
+      });
+    } catch (err) {
+      throw new HttpsError(
+        'internal',
+        err instanceof Error ? err.message : 'Erro ao comunicar com a InfinitePay.'
+      );
+    }
+
+    const batch = db.batch();
+    batch.set(db.doc(`saasAssinaturas/${studioId}/faturas/${orderNsu}`), {
+      orderNsu,
+      studioId,
+      studioNome: studio.nome,
+      referenciaMes,
+      descricao: description,
+      valorCentavos,
+      status: 'pendente',
+      metodo: 'infinitepay',
+      checkoutUrl: linkResult.checkoutUrl,
+      ...(linkResult.slug ? { slugInfinitepay: linkResult.slug } : {}),
+      criadoEm: FieldValue.serverTimestamp(),
+    });
+    batch.set(db.doc(`saasFaturasIndex/${orderNsu}`), {
+      studioId,
+      orderNsu,
+      valorCentavos,
+      criadoEm: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+
+    return {
+      orderNsu,
+      checkoutUrl: linkResult.checkoutUrl,
+    };
+  }
+);
+
+/**
+ * 7. verificarPagamentoMensalidade (Callable)
+ * Consulta oficialmente /payment_check na InfinitePay e, se pago, quita e desbloqueia o estúdio.
+ */
+export const verificarPagamentoMensalidade = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Autenticação necessária.');
+    }
+
+    const { studioId, orderNsu, transactionNsu, slug } = (request.data || {}) as {
+      studioId?: string;
+      orderNsu?: string;
+      transactionNsu?: string;
+      slug?: string;
+    };
+
+    if (!studioId || !orderNsu) {
+      throw new HttpsError('invalid-argument', 'studioId e orderNsu são obrigatórios.');
+    }
+
+    const studioSnap = await db.doc(`studios/${studioId}`).get();
+    if (!studioSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio não encontrado.');
+    }
+    const studio = studioSnap.data() as StudioDoc;
+    if (!isStudioAdmin(studio, request.auth.uid, request.auth.token as Record<string, unknown>)) {
+      throw new HttpsError('permission-denied', 'Sem permissão para verificar este pagamento.');
+    }
+
+    const faturaRef = db.doc(`saasAssinaturas/${studioId}/faturas/${orderNsu}`);
+    const faturaSnap = await faturaRef.get();
+    if (!faturaSnap.exists) {
+      throw new HttpsError('not-found', 'Fatura não encontrada.');
+    }
+    const fatura = faturaSnap.data() as Record<string, unknown>;
+    if (fatura.status === 'paga') {
+      const assSnap = await db.doc(`saasAssinaturas/${studioId}`).get();
+      return {
+        paid: true,
+        alreadyPaid: true,
+        novoVencimento: (assSnap.data() as SaasAssinaturaDoc | undefined)?.proximoVencimento,
+        acessoStatus: studio.acessoStatus || 'ativo',
+      };
+    }
+
+    const billingCfg = await loadInfinitePayConfig(db);
+    if (!billingCfg.apiKeyConfigurada) {
+      throw new HttpsError('failed-precondition', 'INFINITEPAY_API_KEY não configurada no servidor.');
+    }
+
+    let checkRes;
+    try {
+      checkRes = await checkInfinitePayPayment({
+        apiKey: billingCfg.apiKey,
+        handle: billingCfg.handle,
+        orderNsu,
+        transactionNsu: transactionNsu || (fatura.transactionNsu as string | undefined),
+        slug: slug || (fatura.slugInfinitepay as string | undefined),
+      });
+    } catch (err) {
+      throw new HttpsError(
+        'internal',
+        err instanceof Error ? err.message : 'Erro ao consultar pagamento na InfinitePay.'
+      );
+    }
+
+    if (!checkRes.paid) {
+      return { paid: false, alreadyPaid: false };
+    }
+
+    const expectedCentavos = Number(fatura.valorCentavos || 0);
+    if (
+      typeof checkRes.paidAmount === 'number' &&
+      expectedCentavos > 0 &&
+      checkRes.paidAmount < expectedCentavos
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Valor pago inferior ao valor da fatura. Contate o suporte.'
+      );
+    }
+
+    const txRes = await confirmarPagamentoFaturaTx({
+      studioId,
+      orderNsu,
+      metodo: 'infinitepay',
+      slugInfinitepay: checkRes.slug,
+      transactionNsu: checkRes.transactionNsu,
+      receiptUrl: checkRes.receiptUrl,
+      captureMethod: checkRes.captureMethod,
+      installments: checkRes.installments,
+      paidAmount: checkRes.paidAmount,
+    });
+
+    return {
+      paid: true,
+      alreadyPaid: txRes.alreadyPaid,
+      novoVencimento: txRes.novoVencimento,
+      acessoStatus: 'ativo' as StudioAcessoStatus,
+    };
+  }
+);
+
+/**
+ * 8. infinitepayWebhook (HTTP POST)
+ * Webhook público chamado pela InfinitePay. Nunca confia apenas no payload:
+ * sempre valida oficialmente via POST /payment_check antes de quitar/desbloquear.
+ */
+export const infinitepayWebhook = onRequest(
+  { region: REGION, invoker: 'public' },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const orderNsu = typeof body.order_nsu === 'string' ? body.order_nsu.trim() : '';
+      if (!orderNsu) {
+        res.status(400).json({ ok: false, error: 'order_nsu ausente' });
+        return;
+      }
+
+      const indexSnap = await db.doc(`saasFaturasIndex/${orderNsu}`).get();
+      if (!indexSnap.exists) {
+        // Retorna 200 para evitar retentativas infinitas de pedidos desconhecidos
+        res.status(200).json({ ok: true, ignored: true, reason: 'order_nsu_not_found' });
+        return;
+      }
+
+      const studioId = String(indexSnap.data()?.studioId || '');
+      const faturaSnap = await db.doc(`saasAssinaturas/${studioId}/faturas/${orderNsu}`).get();
+      if (!faturaSnap.exists) {
+        res.status(200).json({ ok: true, ignored: true, reason: 'fatura_not_found' });
+        return;
+      }
+
+      const fatura = faturaSnap.data() as Record<string, unknown>;
+      if (fatura.status === 'paga') {
+        res.status(200).json({ ok: true, paid: true, alreadyPaid: true });
+        return;
+      }
+
+      const billingCfg = await loadInfinitePayConfig(db);
+      if (!billingCfg.apiKeyConfigurada) {
+        res.status(500).json({ ok: false, error: 'api_key_missing' });
+        return;
+      }
+
+      const transactionNsu =
+        typeof body.transaction_nsu === 'string' ? body.transaction_nsu.trim() : undefined;
+      const slug =
+        (typeof body.slug === 'string' && body.slug.trim()) ||
+        (typeof body.invoice_slug === 'string' && body.invoice_slug.trim()) ||
+        (fatura.slugInfinitepay as string | undefined);
+
+      const checkRes = await checkInfinitePayPayment({
+        apiKey: billingCfg.apiKey,
+        handle: billingCfg.handle,
+        orderNsu,
+        transactionNsu,
+        slug,
+      });
+
+      if (!checkRes.paid) {
+        res.status(200).json({ ok: true, paid: false });
+        return;
+      }
+
+      const expectedCentavos = Number(fatura.valorCentavos || 0);
+      if (
+        typeof checkRes.paidAmount === 'number' &&
+        expectedCentavos > 0 &&
+        checkRes.paidAmount < expectedCentavos
+      ) {
+        res.status(200).json({ ok: false, paid: false, reason: 'paid_amount_mismatch' });
+        return;
+      }
+
+      const txRes = await confirmarPagamentoFaturaTx({
+        studioId,
+        orderNsu,
+        metodo: 'infinitepay',
+        slugInfinitepay: checkRes.slug,
+        transactionNsu: checkRes.transactionNsu,
+        receiptUrl:
+          checkRes.receiptUrl ||
+          (typeof body.receipt_url === 'string' ? body.receipt_url : undefined),
+        captureMethod: checkRes.captureMethod,
+        installments: checkRes.installments,
+        paidAmount: checkRes.paidAmount,
+      });
+
+      res.status(200).json({ ok: true, paid: true, alreadyPaid: txRes.alreadyPaid });
+    } catch (err) {
+      console.error('infinitepayWebhook error:', err);
+      res.status(500).json({ ok: false, error: 'internal_error' });
+    }
+  }
+);
+
+/**
+ * 9. verificarVencimentosSaasScheduler (Diário às 08:00 BRT)
+ * Aplica automaticamente a régua: em_dia -> vencendo -> prorrogacao (10 dias) -> bloqueado (D+11+)
+ * e envia push FCM para a dona do estúdio nos marcos D0, D+5, D+9 e D+11.
+ */
+export const verificarVencimentosSaasScheduler = onSchedule(
+  {
+    schedule: '0 8 * * *',
+    timeZone: 'America/Sao_Paulo',
+    region: REGION,
+  },
+  async () => {
+    const todayBrt = getTodayBrtISO();
+    const assSnap = await db.collection('saasAssinaturas').get();
+
+    for (const docSnap of assSnap.docs) {
+      const studioId = docSnap.id;
+      const ass = docSnap.data() as SaasAssinaturaDoc;
+
+      if (!ass.autoBloqueioAtivo || ass.isento || !ass.proximoVencimento) {
+        continue;
+      }
+
+      const studioRef = db.doc(`studios/${studioId}`);
+      const studioSnap = await studioRef.get();
+      if (!studioSnap.exists) continue;
+      const studio = studioSnap.data() as StudioDoc;
+
+      const calc = calcularStatusAssinatura({
+        proximoVencimento: ass.proximoVencimento,
+        diasProrrogacao: normalizeDiasProrrogacao(ass.diasProrrogacao),
+        todayBrt,
+        isento: Boolean(ass.isento),
+      });
+
+      const assUpdate: Record<string, unknown> = {};
+      if (ass.statusFinanceiro !== calc.statusFinanceiro) {
+        assUpdate.statusFinanceiro = calc.statusFinanceiro;
+      }
+
+      const studioUpdate: Record<string, unknown> = {};
+      if ((studio.acessoStatus || 'ativo') !== calc.acessoStatus) {
+        studioUpdate.acessoStatus = calc.acessoStatus;
+      }
+      if (calc.prorrogacaoAte && studio.acessoProrrogacaoAte !== calc.prorrogacaoAte) {
+        studioUpdate.acessoProrrogacaoAte = calc.prorrogacaoAte;
+      } else if (!calc.prorrogacaoAte && studio.acessoProrrogacaoAte) {
+        studioUpdate.acessoProrrogacaoAte = FieldValue.delete();
+      }
+
+      // Marcos de push FCM para a dona (evita spam diário)
+      let pushMilestoneKey: string | null = null;
+      let pushTitle = '';
+      let pushBody = '';
+
+      if (calc.statusFinanceiro === 'vencendo' && calc.diasAteVencimento === 0) {
+        pushMilestoneKey = `${ass.proximoVencimento}:D0`;
+        pushTitle = `Mensalidade vence hoje — ${studio.nome}`;
+        pushBody = `Valor: ${formatCentavosBRL(ass.valorCentavos)}. Pague pelo painel para evitar atrasos.`;
+      } else if (calc.statusFinanceiro === 'prorrogacao' && calc.diasAtraso === 5) {
+        pushMilestoneKey = `${ass.proximoVencimento}:D+5`;
+        pushTitle = `Prorrogação em andamento — ${studio.nome}`;
+        pushBody = `Sua mensalidade venceu em ${formatDateBR(ass.proximoVencimento)}. Restam ${calc.diasRestantesProrrogacao} dias antes da pausa automática.`;
+      } else if (calc.statusFinanceiro === 'prorrogacao' && calc.diasRestantesProrrogacao <= 2) {
+        pushMilestoneKey = `${ass.proximoVencimento}:D+last`;
+        pushTitle = `Último aviso antes da pausa — ${studio.nome}`;
+        pushBody = `Prazo final: ${formatDateBR(calc.prorrogacaoAte || todayBrt)}. Regularize pelo painel via Pix ou Cartão.`;
+      } else if (calc.statusFinanceiro === 'bloqueado' && calc.diasAtraso === normalizeDiasProrrogacao(ass.diasProrrogacao) + 1) {
+        pushMilestoneKey = `${ass.proximoVencimento}:BLOCKED`;
+        pushTitle = `Acesso temporariamente suspenso — ${studio.nome}`;
+        pushBody = `O prazo de prorrogação terminou. Pague pelo painel para liberar na hora automaticamente.`;
+      }
+
+      if (
+        pushMilestoneKey &&
+        ass.ultimoAvisoPushKey !== pushMilestoneKey &&
+        Array.isArray(studio.adminFcmTokens) &&
+        studio.adminFcmTokens.length > 0
+      ) {
+        const urls = buildStudioUrls(studio);
+        await sendPushAndCleanTokens({
+          tokens: studio.adminFcmTokens,
+          title: pushTitle,
+          body: pushBody,
+          url: `${urls.adminUrl}?tab=config`,
+          icon: buildStudioPushIcon(studio, 'admin'),
+          tag: `saas-due-${studioId}-${pushMilestoneKey}`,
+          cleanupTarget: {
+            docPath: `studios/${studioId}`,
+            fieldName: 'adminFcmTokens',
+          },
+        });
+        assUpdate.ultimoAvisoPushKey = pushMilestoneKey;
+      }
+
+      if (Object.keys(assUpdate).length > 0) {
+        assUpdate.atualizadoEm = FieldValue.serverTimestamp();
+        await docSnap.ref.update(assUpdate);
+      }
+      if (Object.keys(studioUpdate).length > 0) {
+        await studioRef.update(studioUpdate);
+      }
+    }
+  }
+);
+
+/**
+ * 10. superAdminCriarStudio (Callable — Super Admin)
+ * Cria conta Auth + documento studios/{slug} + serviços iniciais do nicho + saasAssinaturas/{slug}.
+ */
+export const superAdminCriarStudio = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+
+    const data = (request.data || {}) as {
+      nome?: string;
+      slug?: string;
+      nicho?: StudioNicho;
+      donaNome?: string;
+      donaEmail?: string;
+      donaWhatsapp?: string;
+      plano?: string;
+      valorCentavos?: number;
+      diaVencimento?: number;
+      proximoVencimento?: string;
+      diasProrrogacao?: number;
+      acessoBloquearBio?: boolean;
+      dominioProprio?: string | null;
+      isento?: boolean;
+    };
+
+    const nome = (data.nome || '').trim();
+    const slug = normalizeSlug(data.slug || nome);
+    const donaEmail = (data.donaEmail || '').trim().toLowerCase();
+
+    if (!nome || nome.length < 2) {
+      throw new HttpsError('invalid-argument', 'Informe o nome do estúdio.');
+    }
+    if (!slug || slug.length < 3 || RESERVED_SLUGS.has(slug)) {
+      throw new HttpsError('invalid-argument', 'Slug inválido ou reservado pela plataforma.');
+    }
+    if (!donaEmail || !donaEmail.includes('@')) {
+      throw new HttpsError('invalid-argument', 'Informe um e-mail válido para a proprietária.');
+    }
+
+    const studioRef = db.doc(`studios/${slug}`);
+    const existing = await studioRef.get();
+    if (existing.exists) {
+      throw new HttpsError('already-exists', `Já existe um estúdio com o slug "${slug}".`);
+    }
+
+    const authAdmin = admin.auth();
+    let userRecord: admin.auth.UserRecord;
+    let senhaTemporaria: string | null = null;
+    try {
+      userRecord = await authAdmin.getUserByEmail(donaEmail);
+    } catch {
+      senhaTemporaria = `Bio#${Math.random().toString(36).slice(2, 8).toUpperCase()}!26`;
+      userRecord = await authAdmin.createUser({
+        email: donaEmail,
+        password: senhaTemporaria,
+        displayName: (data.donaNome || nome).trim(),
+        emailVerified: true,
+      });
+    }
+
+    const nichoKey: StudioNicho =
+      data.nicho && data.nicho in STUDIO_NICHO_PRESETS ? data.nicho : 'cilios';
+    const preset = STUDIO_NICHO_PRESETS[nichoKey];
+    const whatsappDigits = (data.donaWhatsapp || '').replace(/\D/g, '');
+    const waLink = whatsappDigits
+      ? `https://wa.me/${whatsappDigits.startsWith('55') ? whatsappDigits : `55${whatsappDigits}`}`
+      : 'https://wa.me/';
+
+    const todayBrt = getTodayBrtISO();
+    const diaVencimento = Math.max(1, Math.min(31, Math.round(Number(data.diaVencimento || 10))));
+    const proximoVencimento =
+      data.proximoVencimento && /^\d{4}-\d{2}-\d{2}$/.test(data.proximoVencimento)
+        ? data.proximoVencimento
+        : todayBrt;
+    const diasProrrogacao = normalizeDiasProrrogacao(data.diasProrrogacao ?? DEFAULT_DIAS_PRORROGACAO);
+    const valorCentavos = Math.max(0, Math.round(Number(data.valorCentavos ?? 9900)));
+    const isento = Boolean(data.isento);
+    const calc = calcularStatusAssinatura({
+      proximoVencimento,
+      diasProrrogacao,
+      todayBrt,
+      isento,
+    });
+
+    const dominioLimpo = (data.dominioProprio || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '');
+
+    const studioPayload: StudioDoc & Record<string, unknown> = {
+      nome,
+      slug,
+      dominioProprio: dominioLimpo || null,
+      ownerId: userRecord.uid,
+      nicho: nichoKey,
+      subtitulo: preset.subtitulo,
+      bio: preset.bio,
+      logoUrl: '',
+      cores: preset.cores,
+      linksBio: [
+        {
+          titulo: 'Fale Conosco',
+          descricao: 'Tire dúvidas ou fale diretamente pelo WhatsApp.',
+          url: waLink,
+          tipo: 'whatsapp',
+        },
+      ],
+      expediente: DEFAULT_EXPEDIENTE_PRESET,
+      intervaloGradeMinutos: 30,
+      adminFcmTokens: [],
+      acessoStatus: calc.acessoStatus,
+      acessoBloquearBio: Boolean(data.acessoBloquearBio),
+      ...(calc.prorrogacaoAte ? { acessoProrrogacaoAte: calc.prorrogacaoAte } : {}),
+    };
+
+    const batch = db.batch();
+    batch.set(studioRef, studioPayload);
+    for (const srv of preset.servicos) {
+      const { id, ...srvData } = srv;
+      batch.set(studioRef.collection('servicos').doc(id), srvData);
+    }
+    batch.set(db.doc(`saasAssinaturas/${slug}`), {
+      studioId: slug,
+      plano: (data.plano || 'Padrão').trim(),
+      valorCentavos,
+      diaVencimento,
+      proximoVencimento,
+      diasProrrogacao,
+      statusFinanceiro: calc.statusFinanceiro,
+      autoBloqueioAtivo: !isento,
+      isento,
+      contatoDonaNome: (data.donaNome || '').trim(),
+      contatoDonaWhatsapp: whatsappDigits,
+      contatoDonaEmail: donaEmail,
+      notasInternas: '',
+      criadoEm: FieldValue.serverTimestamp(),
+      atualizadoEm: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+
+    const urls = buildStudioUrls(studioPayload);
+    return {
+      ok: true,
+      studioId: slug,
+      publicUrl: urls.publicUrl,
+      adminUrl: urls.adminUrl,
+      donaEmail,
+      senhaTemporaria,
+    };
+  }
+);
+
+/**
+ * 11. superAdminSalvarAssinatura (Callable — Super Admin)
+ * Cria ou atualiza a assinatura e sincroniza estado de acesso + toggle do Link na Bio em studios/{studioId}.
+ */
+export const superAdminSalvarAssinatura = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+
+    const data = (request.data || {}) as {
+      studioId?: string;
+      plano?: string;
+      valorCentavos?: number;
+      diaVencimento?: number;
+      proximoVencimento?: string;
+      diasProrrogacao?: number;
+      autoBloqueioAtivo?: boolean;
+      isento?: boolean;
+      acessoStatus?: StudioAcessoStatus;
+      statusFinanceiro?: SaasStatusFinanceiro;
+      acessoBloquearBio?: boolean;
+      acessoAvisoAdmin?: string;
+      dominioProprio?: string | null;
+      contatoDonaNome?: string;
+      contatoDonaWhatsapp?: string;
+      contatoDonaEmail?: string;
+      notasInternas?: string;
+    };
+
+    const studioId = (data.studioId || '').trim();
+    if (!studioId) {
+      throw new HttpsError('invalid-argument', 'studioId é obrigatório.');
+    }
+
+    const studioRef = db.doc(`studios/${studioId}`);
+    const assRef = db.doc(`saasAssinaturas/${studioId}`);
+    const [studioSnap, assSnap] = await Promise.all([studioRef.get(), assRef.get()]);
+    if (!studioSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio não encontrado.');
+    }
+
+    const todayBrt = getTodayBrtISO();
+    const prevAss = (assSnap.exists ? assSnap.data() : {}) as Partial<SaasAssinaturaDoc>;
+    const diasProrrogacao = normalizeDiasProrrogacao(
+      data.diasProrrogacao ?? prevAss.diasProrrogacao ?? DEFAULT_DIAS_PRORROGACAO
+    );
+    const proximoVencimento =
+      data.proximoVencimento && /^\d{4}-\d{2}-\d{2}$/.test(data.proximoVencimento)
+        ? data.proximoVencimento
+        : prevAss.proximoVencimento || todayBrt;
+    const isento = Boolean(data.isento ?? prevAss.isento ?? false);
+
+    const calc = calcularStatusAssinatura({
+      proximoVencimento,
+      diasProrrogacao,
+      todayBrt,
+      isento,
+    });
+
+    const finalAcessoStatus: StudioAcessoStatus =
+      data.acessoStatus || calc.acessoStatus;
+    const finalStatusFinanceiro: SaasStatusFinanceiro =
+      data.statusFinanceiro ||
+      (finalAcessoStatus === 'bloqueado'
+        ? 'bloqueado'
+        : finalAcessoStatus === 'aviso'
+          ? 'prorrogacao'
+          : isento
+            ? 'isento'
+            : calc.statusFinanceiro);
+
+    const assPayload: Record<string, unknown> = {
+      studioId,
+      plano: (data.plano ?? prevAss.plano ?? 'Padrão').trim(),
+      valorCentavos: Math.max(0, Math.round(Number(data.valorCentavos ?? prevAss.valorCentavos ?? 9900))),
+      diaVencimento: Math.max(
+        1,
+        Math.min(31, Math.round(Number(data.diaVencimento ?? prevAss.diaVencimento ?? 10)))
+      ),
+      proximoVencimento,
+      diasProrrogacao,
+      statusFinanceiro: finalStatusFinanceiro,
+      autoBloqueioAtivo: Boolean(data.autoBloqueioAtivo ?? prevAss.autoBloqueioAtivo ?? true),
+      isento,
+      contatoDonaNome: (data.contatoDonaNome ?? prevAss.contatoDonaNome ?? '').trim(),
+      contatoDonaWhatsapp: (data.contatoDonaWhatsapp ?? prevAss.contatoDonaWhatsapp ?? '').replace(
+        /\D/g,
+        ''
+      ),
+      contatoDonaEmail: (data.contatoDonaEmail ?? prevAss.contatoDonaEmail ?? '').trim().toLowerCase(),
+      notasInternas: (data.notasInternas ?? prevAss.notasInternas ?? '').trim(),
+      atualizadoEm: FieldValue.serverTimestamp(),
+    };
+    if (!assSnap.exists) {
+      assPayload.criadoEm = FieldValue.serverTimestamp();
+    }
+
+    const studioUpdate: Record<string, unknown> = {
+      acessoStatus: finalAcessoStatus,
+    };
+    if (typeof data.acessoBloquearBio === 'boolean') {
+      studioUpdate.acessoBloquearBio = data.acessoBloquearBio;
+    }
+    if (typeof data.acessoAvisoAdmin === 'string') {
+      const trimmedAviso = data.acessoAvisoAdmin.trim();
+      studioUpdate.acessoAvisoAdmin = trimmedAviso || FieldValue.delete();
+    }
+    if (typeof data.dominioProprio === 'string' || data.dominioProprio === null) {
+      const domLimpo = (data.dominioProprio || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '');
+      studioUpdate.dominioProprio = domLimpo || null;
+    }
+    if (finalAcessoStatus === 'ativo') {
+      studioUpdate.acessoProrrogacaoAte = FieldValue.delete();
+    } else if (calc.prorrogacaoAte) {
+      studioUpdate.acessoProrrogacaoAte = calc.prorrogacaoAte;
+    }
+
+    const batch = db.batch();
+    batch.set(assRef, assPayload, { merge: true });
+    batch.update(studioRef, studioUpdate);
+    await batch.commit();
+
+    return { ok: true, acessoStatus: finalAcessoStatus, statusFinanceiro: finalStatusFinanceiro };
+  }
+);
+
+/**
+ * 12. superAdminRegistrarPagamentoManual (Callable — Super Admin)
+ */
+export const superAdminRegistrarPagamentoManual = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+
+    const { studioId, valorCentavos, metodo, observacao } = (request.data || {}) as {
+      studioId?: string;
+      valorCentavos?: number;
+      metodo?: 'manual_pix' | 'manual_outro';
+      observacao?: string;
+    };
+
+    if (!studioId) {
+      throw new HttpsError('invalid-argument', 'studioId é obrigatório.');
+    }
+
+    const orderNsu = `manual-${studioId.slice(0, 16)}-${Date.now()}`;
+    const res = await confirmarPagamentoFaturaTx({
+      studioId,
+      orderNsu,
+      metodo: metodo === 'manual_outro' ? 'manual_outro' : 'manual_pix',
+      valorCentavosFallback:
+        typeof valorCentavos === 'number' && valorCentavos > 0 ? Math.round(valorCentavos) : undefined,
+      observacao,
+      forcarCriarFaturaSeAusente: true,
+    });
+
+    return { ok: true, orderNsu, ...res };
+  }
+);
+
+/**
+ * 13. superAdminObterConfigBilling / superAdminSalvarConfigBilling (Callable — Super Admin)
+ */
+export const superAdminObterConfigBilling = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+    const cfg = await loadInfinitePayConfig(db);
+    return {
+      infinitepayHandle: cfg.handle,
+      whatsappSuporte: cfg.whatsappSuporte,
+      diasProrrogacaoPadrao: cfg.diasProrrogacaoPadrao,
+      valorMensalPadraoCentavos: cfg.valorMensalPadraoCentavos,
+      webhookUrl: cfg.webhookUrl,
+      webhookUrlEfetiva: cfg.webhookUrl,
+      apiKeyConfigurada: cfg.apiKeyConfigurada,
+    };
+  }
+);
+
+export const superAdminSalvarConfigBilling = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+    const data = (request.data || {}) as {
+      infinitepayHandle?: string;
+      whatsappSuporte?: string;
+      diasProrrogacaoPadrao?: number;
+      valorMensalPadraoCentavos?: number;
+      webhookUrl?: string;
+    };
+
+    const cleanHandle = (data.infinitepayHandle || '').replace(/^[$@]+/, '').trim();
+    const cleanWhatsapp = (data.whatsappSuporte || '').replace(/\D/g, '');
+    const diasProrrogacaoPadrao = normalizeDiasProrrogacao(data.diasProrrogacaoPadrao ?? 10);
+    const valorMensalPadraoCentavos = Math.max(
+      100,
+      Math.round(Number(data.valorMensalPadraoCentavos ?? 9900))
+    );
+    const webhookUrl = (data.webhookUrl || '').trim();
+
+    await db.doc('saasConfig/billing').set(
+      {
+        infinitepayHandle: cleanHandle,
+        whatsappSuporte: cleanWhatsapp,
+        diasProrrogacaoPadrao,
+        valorMensalPadraoCentavos,
+        ...(webhookUrl ? { webhookUrl } : {}),
+        atualizadoEm: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const updated = await loadInfinitePayConfig(db);
+    return {
+      ok: true,
+      apiKeyConfigurada: updated.apiKeyConfigurada,
+      infinitepayHandle: updated.handle,
+      webhookUrlEfetiva: updated.webhookUrl,
+    };
   }
 );

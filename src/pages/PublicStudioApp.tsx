@@ -2,12 +2,18 @@ import { useCallback, useState } from 'react';
 import { Calendar, CalendarCheck, Home, Loader2 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { TopModeSwitcher } from '../components/TopModeSwitcher';
+import { BookingStyleSwitcher } from '../components/public/BookingStyleSwitcher';
 import { PublicAppHomeTab } from '../components/public/PublicAppHomeTab';
 import { PublicBioTab } from '../components/public/PublicBioTab';
+import { PublicBlockedView } from '../components/public/PublicBlockedView';
 import { PublicBookingTab } from '../components/public/PublicBookingTab';
 import { PublicMyBookingsTab } from '../components/public/PublicMyBookingsTab';
 import { useTenant } from '../context/TenantContext';
 import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
+import {
+  parseBookingUiStyle,
+  type BookingUiStyle,
+} from '../lib/bookingTimeline';
 import {
   buildPublicSearch,
   canHistoryGoBack,
@@ -33,7 +39,28 @@ export function PublicStudioApp() {
 
   const standalone = isStandaloneApp();
   const { surface, appTab, bookingStep } = parsePublicNavState(location.search, standalone);
+  const bookingUiStyle = parseBookingUiStyle(location.search, isDemo);
   const [preselectedServiceId, setPreselectedServiceId] = useState<string | null>(null);
+
+  const handleSelectBookingStyle = (nextStyle: BookingUiStyle) => {
+    const params = new URLSearchParams(location.search);
+    if (nextStyle === 'atual') {
+      params.delete('estilo');
+    } else {
+      params.set('estilo', nextStyle);
+    }
+    const qs = params.toString();
+    navigate({ pathname: location.pathname, search: qs ? `?${qs}` : '' }, { replace: true });
+  };
+
+  const handleSelectDemoPalette = (cores: { primaria: string; secundaria: string; fundo: string }) => {
+    const params = new URLSearchParams(location.search);
+    params.set('primaria', cores.primaria);
+    params.set('secundaria', cores.secundaria);
+    params.set('fundo', cores.fundo);
+    const qs = params.toString();
+    navigate({ pathname: location.pathname, search: qs ? `?${qs}` : '' }, { replace: true });
+  };
 
   const navigatePublic = useCallback(
     (
@@ -117,8 +144,20 @@ export function PublicStudioApp() {
     navigatePublic({ surface: 'app', appTab: 'book', bookingStep: 'datetime' });
   };
 
+  const previewSaas = isDemo ? new URLSearchParams(location.search).get('previewSaas') : null;
+  const isBlocked =
+    previewSaas === 'bloqueado' ||
+    previewSaas === 'bloqueado_bio' ||
+    (!isDemo && studio.acessoStatus === 'bloqueado');
+  const blockFullBio =
+    previewSaas === 'bloqueado_bio' || (!isDemo && studio.acessoBloquearBio === true);
+
+  if (isBlocked && blockFullBio) {
+    return <PublicBlockedView studio={studio} mode="full" />;
+  }
+
   return (
-    <div className={surface === 'app' ? 'min-h-dvh pb-20' : 'min-h-dvh pb-6'}>
+    <div className={surface === 'app' && !isBlocked ? 'min-h-dvh pb-20' : 'min-h-dvh pb-6'}>
       {isDemo && (
         <TopModeSwitcher
           activeView={surface === 'bio' ? 'bio' : 'book'}
@@ -129,10 +168,26 @@ export function PublicStudioApp() {
         />
       )}
 
+      {isBlocked && surface === 'app' ? (
+        <PublicBlockedView
+          studio={studio}
+          mode="booking_only"
+          onBackToBio={openBioSurface}
+        />
+      ) : (
       <main className="mx-auto w-full max-w-lg px-4 pt-5">
+        {isDemo && surface === 'app' && !isBlocked && (
+          <BookingStyleSwitcher
+            activeStyle={bookingUiStyle}
+            onChange={handleSelectBookingStyle}
+            currentCores={studio.cores}
+            onSelectPalette={handleSelectDemoPalette}
+          />
+        )}
         {surface === 'bio' ? (
           <PublicBioTab
             studio={studio}
+            bookingBlocked={isBlocked}
             onStartBooking={() => openAppSurface('book')}
             onOpenProcedures={() => openAppSurface('home')}
           />
@@ -143,6 +198,7 @@ export function PublicStudioApp() {
                 studio={studio}
                 servicos={servicos}
                 isDemo={isDemo}
+                uiStyle={bookingUiStyle}
                 onStartBooking={() => openAppSurface('book')}
                 onSelectServiceAndBook={handleSelectServiceAndBook}
                 onOpenMyBookings={() => openAppSurface('mine')}
@@ -155,6 +211,7 @@ export function PublicStudioApp() {
                 studio={studio}
                 servicos={servicos}
                 isDemo={isDemo}
+                uiStyle={bookingUiStyle}
                 step={bookingStep}
                 onChangeStep={(nextStep, opts) =>
                   navigatePublic(
@@ -182,9 +239,10 @@ export function PublicStudioApp() {
           </>
         )}
       </main>
+      )}
 
       {/* Navegação inferior exclusiva do App de Agendamento da Cliente */}
-      {surface === 'app' && (
+      {surface === 'app' && !isBlocked && (
         <nav
           aria-label="Navegação do aplicativo de agendamento"
           className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-xs"

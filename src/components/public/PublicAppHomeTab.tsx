@@ -12,15 +12,19 @@ import { useAuth } from '../../context/AuthContext';
 import { useTenant } from '../../context/TenantContext';
 import { formatCurrencyBRL, formatDatePtShort, formatDurationPt } from '../../lib/formatters';
 import { getDayOfWeekKey, getTodayBrtISO } from '../../lib/slots';
+import type { BookingUiStyle } from '../../lib/bookingTimeline';
 import { PwaInstallBanner } from '../PwaInstallBanner';
 import { PushNotificationBanner } from '../PushNotificationBanner';
 import { StudioAvatar } from '../StudioAvatar';
+import { PublicAppHomeEditorial } from './PublicAppHomeEditorial';
+import { PublicAppHomeTimeline } from './PublicAppHomeTimeline';
 import type { Agendamento, Servico, Studio } from '../../types/domain';
 
 interface PublicAppHomeTabProps {
   studio: Studio;
   servicos: Servico[];
   isDemo?: boolean;
+  uiStyle?: BookingUiStyle;
   onStartBooking: () => void;
   onSelectServiceAndBook: (servicoId: string) => void;
   onOpenMyBookings: () => void;
@@ -31,6 +35,7 @@ export function PublicAppHomeTab({
   studio,
   servicos,
   isDemo = false,
+  uiStyle = 'editorial',
   onStartBooking,
   onSelectServiceAndBook,
   onOpenMyBookings,
@@ -82,6 +87,32 @@ export function PublicAppHomeTab({
 
   const whatsappLink = studio.linksBio.find((l) => l.tipo === 'whatsapp');
   const mapsLink = studio.linksBio.find((l) => l.tipo === 'maps');
+
+  if (uiStyle === 'editorial') {
+    return (
+      <PublicAppHomeEditorial
+        studio={studio}
+        servicos={servicos}
+        onStartBooking={onStartBooking}
+        onSelectServiceAndBook={onSelectServiceAndBook}
+        onOpenBio={onOpenBio}
+      />
+    );
+  }
+
+  if (uiStyle === 'timeline') {
+    return (
+      <PublicAppHomeTimeline
+        studio={studio}
+        servicos={servicos}
+        nextBooking={nextBooking}
+        onStartBooking={onStartBooking}
+        onSelectServiceAndBook={onSelectServiceAndBook}
+        onOpenMyBookings={onOpenMyBookings}
+        onOpenBio={onOpenBio}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5 pb-10">

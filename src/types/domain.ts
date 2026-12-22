@@ -27,6 +27,18 @@ export interface LinkBio {
 
 export type StudioNicho = 'cilios' | 'unhas' | 'barbearia' | 'estetica';
 
+export type StudioAcessoStatus = 'ativo' | 'aviso' | 'bloqueado';
+
+export type SaasStatusFinanceiro =
+  | 'em_dia'
+  | 'vencendo'
+  | 'prorrogacao'
+  | 'bloqueado'
+  | 'trial'
+  | 'isento';
+
+export type SaasFaturaStatus = 'pendente' | 'paga' | 'cancelada';
+
 export interface Studio {
   id: string;
   nome: string;
@@ -48,6 +60,84 @@ export interface Studio {
   /** Antecedência mínima (em horas) para a cliente cancelar ou alterar o agendamento. 0 = sem limite. Padrão: 24 */
   horasAntecedenciaAlteracao?: number;
   adminFcmTokens: string[];
+  /** Estado operacional de acesso SaaS (ausente = 'ativo'). */
+  acessoStatus?: StudioAcessoStatus;
+  /** Data limite ("YYYY-MM-DD") da prorrogação antes do bloqueio automático. */
+  acessoProrrogacaoAte?: string;
+  /** Quando bloqueado, define se o Link na Bio também sai do ar. Padrão: false (mantém Bio ativa). */
+  acessoBloquearBio?: boolean;
+  /** Aviso opcional exibido no topo do /admin do cliente. */
+  acessoAvisoAdmin?: string;
+}
+
+export interface SaasAssinatura {
+  studioId: string;
+  plano: string;
+  valorCentavos: number;
+  diaVencimento: number;
+  proximoVencimento: string; // "YYYY-MM-DD"
+  diasProrrogacao: number;
+  statusFinanceiro: SaasStatusFinanceiro;
+  autoBloqueioAtivo: boolean;
+  isento?: boolean;
+  contatoDonaNome?: string;
+  contatoDonaWhatsapp?: string;
+  contatoDonaEmail?: string;
+  notasInternas?: string;
+  ultimoAvisoPushKey?: string;
+  ultimoPagamentoEmMs?: number;
+  criadoEmMs?: number;
+  atualizadoEmMs?: number;
+}
+
+export interface SaasFatura {
+  orderNsu: string;
+  studioId: string;
+  studioNome?: string;
+  referenciaMes: string; // "YYYY-MM"
+  descricao: string;
+  valorCentavos: number;
+  status: SaasFaturaStatus;
+  metodo?: 'infinitepay' | 'manual_pix' | 'manual_outro';
+  checkoutUrl?: string;
+  slugInfinitepay?: string;
+  transactionNsu?: string;
+  receiptUrl?: string;
+  captureMethod?: string;
+  installments?: number;
+  paidAmount?: number;
+  observacao?: string;
+  pagoEmMs?: number;
+  criadoEmMs?: number;
+}
+
+export interface SaasConfigBilling {
+  infinitepayHandle: string;
+  whatsappSuporte: string;
+  diasProrrogacaoPadrao: number;
+  valorMensalPadraoCentavos: number;
+  webhookUrl: string;
+  apiKeyConfigurada?: boolean;
+  webhookUrlEfetiva?: string;
+}
+
+export interface MinhaAssinaturaResumo {
+  configurada: boolean;
+  acessoStatus: StudioAcessoStatus;
+  acessoBloquearBio: boolean;
+  plano: string;
+  valorCentavos: number;
+  diaVencimento: number;
+  proximoVencimento: string;
+  diasProrrogacao: number;
+  prorrogacaoAte?: string;
+  diasAtraso: number;
+  diasRestantesProrrogacao: number;
+  statusFinanceiro: SaasStatusFinanceiro;
+  isento: boolean;
+  whatsappSuporte: string;
+  infinitepayPronto: boolean;
+  faturas: SaasFatura[];
 }
 
 export interface Servico {
@@ -144,6 +234,9 @@ export type TenantResolution =
       nicho: StudioNicho;
       cores?: Partial<StudioCores>;
       mode: AppMode;
+    }
+  | {
+      kind: 'super_admin';
     }
   | {
       kind: 'landing';

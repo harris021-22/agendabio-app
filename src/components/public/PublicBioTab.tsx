@@ -13,6 +13,7 @@ import type { LinkBio, LinkBioTipo, Studio } from '../../types/domain';
 
 interface PublicBioTabProps {
   studio: Studio;
+  bookingBlocked?: boolean;
   onStartBooking: () => void;
   onOpenProcedures: () => void;
 }
@@ -79,6 +80,7 @@ function QuickSocialIcon({ tipo }: { tipo: LinkBioTipo }) {
 
 export function PublicBioTab({
   studio,
+  bookingBlocked = false,
   onStartBooking,
   onOpenProcedures,
 }: PublicBioTabProps) {
@@ -328,7 +330,9 @@ export function PublicBioTab({
               Agendamento
             </p>
             <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-600">
-              Escolha seus serviços e reserve seu horário online.
+              {bookingBlocked
+                ? 'Agendamento online indisponível no momento — fale pelo WhatsApp.'
+                : 'Escolha seus serviços e reserve seu horário online.'}
             </p>
           </div>
           <div

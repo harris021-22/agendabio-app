@@ -75,6 +75,23 @@ describe('tenant resolver priority', () => {
     });
   });
 
+  it('resolves /master as super_admin on main and local domains only', () => {
+    expect(parseTenantLocation('agendabio.app.br', '/master', '')).toEqual({
+      kind: 'super_admin',
+    });
+    expect(parseTenantLocation('www.agendabio.app.br', '/master/', '')).toEqual({
+      kind: 'super_admin',
+    });
+    expect(parseTenantLocation('localhost', '/master', '')).toEqual({
+      kind: 'super_admin',
+    });
+    expect(parseTenantLocation('studiocliente.com.br', '/master', '')).toEqual({
+      kind: 'custom_domain',
+      hostname: 'studiocliente.com.br',
+      mode: 'public',
+    });
+  });
+
   it('parses optional custom colors in demo query params', () => {
     expect(
       parseTenantLocation(

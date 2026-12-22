@@ -5,6 +5,7 @@ import { TenantProvider, useTenant } from './context/TenantContext';
 import { AdminStudioApp } from './pages/AdminStudioApp';
 import { LandingPage } from './pages/LandingPage';
 import { PublicStudioApp } from './pages/PublicStudioApp';
+import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
 
 function ScrollToTop() {
   const { pathname, search } = useLocation();
@@ -19,6 +20,10 @@ function TenantRouterView() {
 
   if (resolution.kind === 'landing') {
     return <LandingPage />;
+  }
+
+  if (resolution.kind === 'super_admin') {
+    return <SuperAdminDashboard />;
   }
 
   if (resolution.mode === 'admin') {
