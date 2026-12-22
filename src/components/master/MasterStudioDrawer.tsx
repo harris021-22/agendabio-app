@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import {
   callCriarCheckoutMensalidade,
+  callSuperAdminExcluirStudio,
   callSuperAdminRegistrarPagamentoManual,
   callSuperAdminSalvarAssinatura,
   callVerificarPagamentoMensalidade,
   fetchFaturasStudioMaster,
 } from '../../lib/saasApi';
+import { HoldToDeleteButton } from './HoldToDeleteButton';
 import {
   buildWhatsappCobrancaUrl,
   formatCentavosBRL,
@@ -224,6 +226,21 @@ export function MasterStudioDrawer({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao consultar InfinitePay.');
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleDeleteStudio = async () => {
+    setActionBusy('delete');
+    setError(null);
+    setFeedback(null);
+    try {
+      await callSuperAdminExcluirStudio(studio.id);
+      await onUpdated();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir estúdio.');
     } finally {
       setActionBusy(null);
     }
@@ -613,6 +630,25 @@ export function MasterStudioDrawer({
               ))}
             </div>
           )}
+        </div>
+
+        {/* Zona de perigo: exclusão permanente com timer de 5s */}
+        <div className="mt-6 rounded-2xl border border-red-200 bg-red-50/40 p-4">
+          <h3 className="text-sm font-bold text-red-900">Zona de perigo</h3>
+          <p className="mt-1 text-xs leading-relaxed text-red-800/90">
+            Exclui permanentemente o salão <strong>/{studio.slug}</strong>, todos os serviços,
+            agendamentos e o histórico de assinatura. A conta de login não é apagada.
+          </p>
+          <div className="mt-3">
+            <HoldToDeleteButton
+              durationMs={5000}
+              label="Segure 5s para excluir este salão"
+              loadingLabel="Excluindo salão..."
+              loading={actionBusy === 'delete'}
+              disabled={saving || (actionBusy !== null && actionBusy !== 'delete')}
+              onConfirm={handleDeleteStudio}
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -2199,3 +2199,60 @@ export const superAdminSalvarConfigBilling = onCall(
     };
   }
 );
+
+/**
+ * 14. superAdminExcluirStudio (Callable — Super Admin)
+ * Remove permanentemente studios/{studioId} (e subcoleções servicos, disponibilidade, agendamentos),
+ * saasAssinaturas/{studioId} (e subcoleção faturas) e entradas correspondentes em saasFaturasIndex.
+ * Não exclui a conta do Firebase Auth para evitar afetar usuárias vinculadas a outros estúdios.
+ */
+export const superAdminExcluirStudio = onCall(
+  { region: REGION, enforceAppCheck: true },
+  async (request) => {
+    assertSuperAdmin(request.auth);
+
+    const { studioId } = (request.data || {}) as { studioId?: string };
+    const cleanStudioId = (studioId || '').trim();
+    if (!cleanStudioId) {
+      throw new HttpsError('invalid-argument', 'studioId é obrigatório.');
+    }
+
+    const studioRef = db.doc(`studios/${cleanStudioId}`);
+    const studioSnap = await studioRef.get();
+    if (!studioSnap.exists) {
+      throw new HttpsError('not-found', 'Estúdio não encontrado.');
+    }
+
+    // Remove o estúdio e todas as suas subcoleções
+    await db.recursiveDelete(studioRef);
+
+    // Remove a assinatura SaaS e todas as faturas
+    const assRef = db.doc(`saasAssinaturas/${cleanStudioId}`);
+    await db.recursiveDelete(assRef);
+
+    // Remove entradas do índice de faturas em lotes
+    const indexSnap = await db
+      .collection('saasFaturasIndex')
+      .where('studioId', '==', cleanStudioId)
+      .get();
+
+    if (!indexSnap.empty) {
+      let batch = db.batch();
+      let ops = 0;
+      for (const docSnap of indexSnap.docs) {
+        batch.delete(docSnap.ref);
+        ops += 1;
+        if (ops >= 400) {
+          await batch.commit();
+          batch = db.batch();
+          ops = 0;
+        }
+      }
+      if (ops > 0) {
+        await batch.commit();
+      }
+    }
+
+    return { ok: true, studioId: cleanStudioId };
+  }
+);

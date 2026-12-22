@@ -176,6 +176,18 @@ export async function callSuperAdminSalvarConfigBilling(input: {
   return res.data;
 }
 
+export async function callSuperAdminExcluirStudio(
+  studioId: string
+): Promise<{ ok: boolean; studioId: string }> {
+  if (!functions) throw new Error('Cloud Functions não configuradas neste ambiente.');
+  const fn = httpsCallable<{ studioId: string }, { ok: boolean; studioId: string }>(
+    functions,
+    'superAdminExcluirStudio'
+  );
+  const res = await fn({ studioId });
+  return res.data;
+}
+
 export async function fetchAllStudiosMaster(): Promise<Studio[]> {
   if (!db) return [];
   const snap = await getDocs(collection(db, 'studios'));
