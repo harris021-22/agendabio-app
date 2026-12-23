@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -9,8 +9,12 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Store,
+  Wallet,
 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { PwaInstallBanner } from '../components/PwaInstallBanner';
+import { CaixaLinearPanel, type CaixaEntry, type CaixaStatus } from '../components/caixa/CaixaLinearPanel';
 import { MasterBillingConfigModal } from '../components/master/MasterBillingConfigModal';
 import { MasterLoginGate } from '../components/master/MasterLoginGate';
 import { MasterNewStudioModal } from '../components/master/MasterNewStudioModal';
@@ -18,6 +22,16 @@ import { MasterStudioDrawer } from '../components/master/MasterStudioDrawer';
 import { useAuth } from '../context/AuthContext';
 import { useDynamicPwaMeta } from '../hooks/useDynamicPwaMeta';
 import { isSuperAdminEmail } from '../lib/adminAccess';
+import {
+  addMasterCaixaEntry,
+  deleteMasterCaixaEntry,
+  fetchAllFaturasPagasMaster,
+  fetchMasterCaixaSaldoInicial,
+  mapSaasToCaixaEntries,
+  saveMasterCaixaSaldoInicial,
+  subscribeMasterCaixaManual,
+  updateMasterCaixaEntryStatus,
+} from '../lib/caixaApi';
 import {
   callSuperAdminObterConfigBilling,
   fetchAllAssinaturasMaster,
@@ -33,11 +47,13 @@ import {
 import type {
   SaasAssinatura,
   SaasConfigBilling,
+  SaasFatura,
   SaasStatusFinanceiro,
   Studio,
 } from '../types/domain';
 
 type FilterStatus = 'todos' | 'ativo' | 'prorrogacao' | 'bloqueado' | 'sem_assinatura';
+type MasterTab = 'clientes' | 'caixa';
 
 const DEFAULT_BILLING_CONFIG: SaasConfigBilling = {
   infinitepayHandle: '',
@@ -50,15 +66,36 @@ const DEFAULT_BILLING_CONFIG: SaasConfigBilling = {
 
 export function SuperAdminDashboard() {
   const { user, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const isSuperAdmin = isSuperAdminEmail(user?.email);
 
   useDynamicPwaMeta({ kind: 'super_admin' }, null, 'master');
+
+  const masterTab: MasterTab =
+    new URLSearchParams(location.search).get('aba') === 'caixa' ? 'caixa' : 'clientes';
+
+  const selectMasterTab = (next: MasterTab) => {
+    const params = new URLSearchParams(location.search);
+    if (next === 'caixa') params.set('aba', 'caixa');
+    else params.delete('aba');
+    const qs = params.toString();
+    navigate({ pathname: location.pathname, search: qs ? `?${qs}` : '' }, { replace: true });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   const [studios, setStudios] = useState<Studio[]>([]);
   const [assinaturas, setAssinaturas] = useState<Record<string, SaasAssinatura>>({});
   const [billingConfig, setBillingConfig] = useState<SaasConfigBilling>(DEFAULT_BILLING_CONFIG);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Estado do Caixa Master (SaaS)
+  const [caixaManualEntries, setCaixaManualEntries] = useState<CaixaEntry[]>([]);
+  const [faturasPagas, setFaturasPagas] = useState<SaasFatura[]>([]);
+  const [caixaSaldoInicial, setCaixaSaldoInicial] = useState(0);
+  const [caixaLoading, setCaixaLoading] = useState(true);
+  const [caixaError, setCaixaError] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState<FilterStatus>('todos');
@@ -70,14 +107,20 @@ export function SuperAdminDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [stList, assMap, cfg] = await Promise.all([
+      const [stList, assMap, cfg, saldoIni] = await Promise.all([
         fetchAllStudiosMaster(),
         fetchAllAssinaturasMaster(),
         callSuperAdminObterConfigBilling().catch(() => DEFAULT_BILLING_CONFIG),
+        fetchMasterCaixaSaldoInicial().catch(() => 0),
       ]);
       setStudios(stList);
       setAssinaturas(assMap);
       setBillingConfig(cfg);
+      setCaixaSaldoInicial(saldoIni);
+
+      // Carrega faturas pagas para alimentar as entradas automáticas do Caixa Master
+      const faturas = await fetchAllFaturasPagasMaster(stList.map((s) => s.id));
+      setFaturasPagas(faturas);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar dados do painel Master.');
     } finally {
@@ -90,6 +133,34 @@ export function SuperAdminDashboard() {
       void loadAll();
     }
   }, [isSuperAdmin, loadAll]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    setCaixaLoading(true);
+    setCaixaError(null);
+    const unsub = subscribeMasterCaixaManual(
+      (items) => {
+        setCaixaManualEntries(items);
+        setCaixaLoading(false);
+      },
+      (err) => {
+        setCaixaError(err.message || 'Erro ao carregar lançamentos manuais do caixa SaaS.');
+        setCaixaLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [isSuperAdmin]);
+
+  const masterCaixaEntries = useMemo(() => {
+    const todayIso = getTodayBrtISO();
+    const autoEntries = mapSaasToCaixaEntries({
+      studios,
+      assinaturas,
+      faturasPagas,
+      todayIso,
+    });
+    return [...autoEntries, ...caixaManualEntries];
+  }, [studios, assinaturas, faturasPagas, caixaManualEntries]);
 
   const rows = useMemo(() => {
     const todayBrt = getTodayBrtISO();
@@ -184,7 +255,15 @@ export function SuperAdminDashboard() {
   }
 
   return (
-    <div className="min-h-dvh bg-[#FAF8F6] pb-14 text-zinc-900">
+    <div
+      className="min-h-dvh bg-[#FAF8F6] pb-24 text-zinc-900 sm:pb-14"
+      style={
+        {
+          '--studio-primary': '#18181b',
+          '--studio-primary-fg': '#ffffff',
+        } as CSSProperties
+      }
+    >
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
@@ -233,30 +312,92 @@ export function SuperAdminDashboard() {
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 pt-6 sm:px-6">
         <PwaInstallBanner studioName="Agenda na Bio" mode="master" compact />
-        {!loading && (!billingConfig.apiKeyConfigurada || !billingConfig.infinitepayHandle) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <div>
-                <p className="font-bold">Finalize a configuração da InfinitePay</p>
-                <p className="mt-0.5 text-amber-900">
-                  {!billingConfig.apiKeyConfigurada && 'Falta INFINITEPAY_API_KEY no servidor. '}
-                  {!billingConfig.infinitepayHandle &&
-                    'Informe sua InfiniteTag (handle) para ativar links automáticos.'}
-                </p>
-              </div>
-            </div>
+
+        {/* Seletor de seção (Desktop/tablet — no mobile fica na barra inferior fixa) */}
+        <div className="hidden items-center sm:flex">
+          <div className="inline-flex rounded-2xl border border-zinc-200 bg-white p-1 text-xs font-semibold shadow-2xs">
             <button
               type="button"
-              onClick={() => setShowConfigModal(true)}
-              className="rounded-xl bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+              onClick={() => selectMasterTab('clientes')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 transition ${
+                masterTab === 'clientes'
+                  ? 'bg-zinc-900 text-white shadow-2xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
             >
-              Configurar agora
+              <Store className="h-3.5 w-3.5" />
+              Clientes ({kpis.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => selectMasterTab('caixa')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 transition ${
+                masterTab === 'caixa'
+                  ? 'bg-zinc-900 text-white shadow-2xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              <Wallet className="h-3.5 w-3.5" />
+              Fluxo de Caixa
             </button>
           </div>
-        )}
+        </div>
 
-        {/* KPIs */}
+        {masterTab === 'caixa' ? (
+          <div className="space-y-3">
+            {caixaError && (
+              <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                {caixaError}
+              </p>
+            )}
+            <CaixaLinearPanel
+              context="master"
+              title="Fluxo de caixa SaaS"
+              subtitle="Mensalidades confirmadas, projeção automática de recorrência, custos de infra e lançamentos manuais."
+              entries={masterCaixaEntries}
+              saldoInicialCentavos={caixaSaldoInicial}
+              loading={loading || caixaLoading}
+              onAddEntry={async (entry) => {
+                await addMasterCaixaEntry(entry);
+              }}
+              onDeleteEntry={async (id) => {
+                await deleteMasterCaixaEntry(id);
+              }}
+              onToggleStatus={async (id, nextStatus: CaixaStatus) => {
+                await updateMasterCaixaEntryStatus(id, nextStatus);
+              }}
+              onUpdateSaldoInicial={async (nextCentavos) => {
+                await saveMasterCaixaSaldoInicial(nextCentavos);
+                setCaixaSaldoInicial(nextCentavos);
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            {!loading && (!billingConfig.apiKeyConfigurada || !billingConfig.infinitepayHandle) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <p className="font-bold">Finalize a configuração da InfinitePay</p>
+                    <p className="mt-0.5 text-amber-900">
+                      {!billingConfig.apiKeyConfigurada && 'Falta INFINITEPAY_API_KEY no servidor. '}
+                      {!billingConfig.infinitepayHandle &&
+                        'Informe sua InfiniteTag (handle) para ativar links automáticos.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowConfigModal(true)}
+                  className="rounded-xl bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                >
+                  Configurar agora
+                </button>
+              </div>
+            )}
+
+            {/* KPIs */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-2xl border border-zinc-200 bg-white p-4">
             <p className="text-[11px] font-medium text-zinc-500">MRR ativo</p>
@@ -422,7 +563,40 @@ export function SuperAdminDashboard() {
             })}
           </div>
         )}
+          </>
+        )}
       </main>
+
+      {/* Navegação inferior mobile/PWA do Master */}
+      <nav
+        aria-label="Navegação do painel Master"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
+      >
+        <div className="mx-auto grid h-16 max-w-md grid-cols-2">
+          <button
+            type="button"
+            onClick={() => selectMasterTab('clientes')}
+            aria-current={masterTab === 'clientes' ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
+              masterTab === 'clientes' ? 'font-bold text-zinc-900' : 'font-medium text-zinc-500'
+            }`}
+          >
+            <Store className="h-5 w-5" strokeWidth={masterTab === 'clientes' ? 2.25 : 1.9} />
+            <span>Clientes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectMasterTab('caixa')}
+            aria-current={masterTab === 'caixa' ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
+              masterTab === 'caixa' ? 'font-bold text-zinc-900' : 'font-medium text-zinc-500'
+            }`}
+          >
+            <Wallet className="h-5 w-5" strokeWidth={masterTab === 'caixa' ? 2.25 : 1.9} />
+            <span>Fluxo de Caixa</span>
+          </button>
+        </div>
+      </nav>
 
       {selectedStudio && (
         <MasterStudioDrawer

@@ -68,6 +68,8 @@ export interface Studio {
   acessoBloquearBio?: boolean;
   /** Aviso opcional exibido no topo do /admin do cliente. */
   acessoAvisoAdmin?: string;
+  /** Saldo inicial (em centavos) configurado para o Fluxo de Caixa Linear do estúdio. */
+  caixaSaldoInicialCentavos?: number;
 }
 
 export interface SaasAssinatura {
@@ -237,7 +239,7 @@ export type TenantResolution =
       bio?: string;
       ig?: string;
       foto?: string;
-      mode: AppMode | 'present';
+      mode: AppMode | 'present' | 'caixa';
     }
   | {
       kind: 'super_admin';

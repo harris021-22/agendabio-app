@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
-  Briefcase,
   Calendar,
   CalendarCheck,
-  Clock,
   Home,
   LayoutGrid,
-  Settings,
   Shield,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminTab, BookingAppTab, BookingStep } from '../../lib/navigationState';
 import { AdminAgendaTab } from '../admin/AdminAgendaTab';
+import { AdminBottomNav } from '../admin/AdminBottomNav';
+import { AdminCaixaTab } from '../admin/AdminCaixaTab';
 import { AdminConfigTab } from '../admin/AdminConfigTab';
 import { AdminHorariosTab } from '../admin/AdminHorariosTab';
 import { AdminServicosTab } from '../admin/AdminServicosTab';
@@ -46,7 +45,7 @@ const STAGE_COPY: Record<TourStage, { label: string; hint: string; nextLabel: st
   },
   admin: {
     label: '3. Seu Painel',
-    hint: 'Explore lá embaixo: Agenda, Serviços, Horários e Ajustes.',
+    hint: 'Explore lá embaixo: Serviços, Caixa, Agenda, Horários e Ajustes.',
     nextLabel: 'Rever Bio',
     icon: Shield,
   },
@@ -95,7 +94,7 @@ export function PresentationTourView({ studio, servicos }: PresentationTourViewP
   const meta = STAGE_COPY[stage];
 
   return (
-    <div className={stage === 'bio' ? 'min-h-dvh pb-8' : 'min-h-dvh pb-20'}>
+    <div className={stage === 'bio' ? 'min-h-dvh pb-8' : stage === 'admin' ? 'min-h-dvh pb-24' : 'min-h-dvh pb-20'}>
       {/* Barra superior limpa do tour guiado */}
       <div className="sticky top-0 z-50 border-b border-black/8 bg-white/95 px-3 py-2 backdrop-blur-md">
         <div className="mx-auto max-w-lg space-y-1.5">
@@ -299,65 +298,18 @@ export function PresentationTourView({ studio, servicos }: PresentationTourViewP
 
             {adminTab === 'agenda' && <AdminAgendaTab studio={studio} servicos={servicos} />}
             {adminTab === 'servicos' && <AdminServicosTab servicos={servicos} />}
+            {adminTab === 'caixa' && <AdminCaixaTab studio={studio} isDemo />}
             {adminTab === 'horarios' && <AdminHorariosTab studio={studio} />}
             {adminTab === 'config' && <AdminConfigTab studio={studio} isDemo />}
           </main>
 
-          <nav
-            aria-label="Navegação administrativa"
-            className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-xs"
-          >
-            <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminTab('agenda');
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-                style={{ color: adminTab === 'agenda' ? 'var(--studio-primary)' : '#71717a' }}
-              >
-                <Calendar className="h-5 w-5" />
-                Agenda
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminTab('servicos');
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-                style={{ color: adminTab === 'servicos' ? 'var(--studio-primary)' : '#71717a' }}
-              >
-                <Briefcase className="h-5 w-5" />
-                Serviços
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminTab('horarios');
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-                style={{ color: adminTab === 'horarios' ? 'var(--studio-primary)' : '#71717a' }}
-              >
-                <Clock className="h-5 w-5" />
-                Horários
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminTab('config');
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-                style={{ color: adminTab === 'config' ? 'var(--studio-primary)' : '#71717a' }}
-              >
-                <Settings className="h-5 w-5" />
-                Ajustes
-              </button>
-            </div>
-          </nav>
+          <AdminBottomNav
+            activeTab={adminTab}
+            onSelectTab={(tab) => {
+              setAdminTab(tab);
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+          />
         </>
       )}
     </div>

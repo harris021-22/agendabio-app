@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Briefcase,
-  Calendar,
   CheckCircle2,
-  Clock,
   Loader2,
   LogOut,
-  Settings,
   ShieldAlert,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -15,6 +11,8 @@ import { PwaInstallBanner } from '../components/PwaInstallBanner';
 import { PushNotificationBanner } from '../components/PushNotificationBanner';
 import { AdminAgendaTab } from '../components/admin/AdminAgendaTab';
 import { AdminBillingBanner } from '../components/admin/AdminBillingBanner';
+import { AdminBottomNav } from '../components/admin/AdminBottomNav';
+import { AdminCaixaTab } from '../components/admin/AdminCaixaTab';
 import { AdminConfigTab } from '../components/admin/AdminConfigTab';
 import { AdminHorariosTab } from '../components/admin/AdminHorariosTab';
 import { AdminLoginGate } from '../components/admin/AdminLoginGate';
@@ -259,7 +257,7 @@ export function AdminStudioApp() {
   }
 
   return (
-    <div className="min-h-dvh pb-20">
+    <div className="min-h-dvh pb-24">
       {isBlocked && isSuperAdmin && (
         <div className="bg-red-600 px-4 py-2 text-center text-xs font-semibold text-white">
           <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-center gap-2">
@@ -332,6 +330,9 @@ export function AdminStudioApp() {
           <AdminAgendaTab studio={studio} servicos={servicos} />
         )}
         {activeTab === 'servicos' && <AdminServicosTab servicos={servicos} />}
+        {activeTab === 'caixa' && (
+          <AdminCaixaTab studio={effectiveStudio || studio} isDemo={isDemo} />
+        )}
         {activeTab === 'horarios' && <AdminHorariosTab studio={studio} />}
         {activeTab === 'config' && (
           <AdminConfigTab
@@ -342,49 +343,7 @@ export function AdminStudioApp() {
         )}
       </main>
 
-      <nav
-        aria-label="Navegação administrativa"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-xs"
-      >
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
-          <button
-            type="button"
-            onClick={() => selectTab('agenda')}
-            className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-            style={{ color: activeTab === 'agenda' ? 'var(--studio-primary)' : '#71717a' }}
-          >
-            <Calendar className="h-5 w-5" />
-            Agenda
-          </button>
-          <button
-            type="button"
-            onClick={() => selectTab('servicos')}
-            className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-            style={{ color: activeTab === 'servicos' ? 'var(--studio-primary)' : '#71717a' }}
-          >
-            <Briefcase className="h-5 w-5" />
-            Serviços
-          </button>
-          <button
-            type="button"
-            onClick={() => selectTab('horarios')}
-            className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-            style={{ color: activeTab === 'horarios' ? 'var(--studio-primary)' : '#71717a' }}
-          >
-            <Clock className="h-5 w-5" />
-            Horários
-          </button>
-          <button
-            type="button"
-            onClick={() => selectTab('config')}
-            className="flex flex-col items-center justify-center gap-1 text-xs font-medium"
-            style={{ color: activeTab === 'config' ? 'var(--studio-primary)' : '#71717a' }}
-          >
-            <Settings className="h-5 w-5" />
-            Ajustes
-          </button>
-        </div>
-      </nav>
+      <AdminBottomNav activeTab={activeTab} onSelectTab={selectTab} />
     </div>
   );
 }

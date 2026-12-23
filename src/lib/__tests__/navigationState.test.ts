@@ -38,9 +38,11 @@ describe('navigationState', () => {
   it('parses and builds admin tab URLs cleanly', () => {
     expect(parseAdminTab('')).toBe('agenda');
     expect(parseAdminTab('?tab=horarios')).toBe('horarios');
+    expect(parseAdminTab('?tab=caixa')).toBe('caixa');
     expect(parseAdminTab('?tab=invalida')).toBe('agenda');
 
     expect(buildAdminSearch('?aba=bio', 'servicos')).toBe('?tab=servicos');
+    expect(buildAdminSearch('', 'caixa')).toBe('?tab=caixa');
     expect(buildAdminSearch('?tab=servicos&nicho=unhas', 'agenda')).toBe('?nicho=unhas');
   });
 });

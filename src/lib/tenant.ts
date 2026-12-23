@@ -83,7 +83,13 @@ export function parseTenantLocation(
     const nicho = normalizeNicho(params.get('nicho'));
     const sub = segments[1]?.toLowerCase();
     const mode =
-      sub === 'apresentacao' ? 'present' : sub === 'admin' ? 'admin' : 'public';
+      sub === 'apresentacao'
+        ? 'present'
+        : sub === 'caixa'
+          ? 'caixa'
+          : sub === 'admin'
+            ? 'admin'
+            : 'public';
 
     const primaria = parseHexParam(params.get('primaria'));
     const secundaria = parseHexParam(params.get('secundaria'));
@@ -179,7 +185,14 @@ export function buildManifestUrl(
     params.set('mode', resolution.mode);
   } else if (resolution.kind === 'demo') {
     params.set('slug', 'demo');
-    params.set('mode', resolution.mode === 'present' ? 'public' : resolution.mode);
+    params.set(
+      'mode',
+      resolution.mode === 'present'
+        ? 'public'
+        : resolution.mode === 'caixa'
+          ? 'admin'
+          : resolution.mode
+    );
     const searchParams = new URLSearchParams(search);
     if (searchParams.get('nome')) params.set('nome', searchParams.get('nome')!);
     if (searchParams.get('nicho')) params.set('nicho', searchParams.get('nicho')!);

@@ -42,6 +42,11 @@ service cloud.firestore {
       }
     }
 
+    // Fluxo de caixa privado do SaaS (somente Super Admin)
+    match /saasCaixa/{entryId} {
+      allow read, write: if isSuperAdmin();
+    }
+
     // Índice interno de faturas por orderNsu (uso exclusivo do Admin SDK nas Cloud Functions)
     match /saasFaturasIndex/{orderNsu} {
       allow read, write: if false;
@@ -102,6 +107,12 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && request.resource.data.status == 'concluido'
         );
+      }
+
+      // Lançamentos manuais do caixa do estúdio (privado da dona / Super Admin)
+      match /caixa/{entryId} {
+        allow read: if isStudioOwner(studioId);
+        allow create, update, delete: if isSuperAdmin() || (isStudioOwner(studioId) && !isStudioBlocked(studioId));
       }
     }
   }

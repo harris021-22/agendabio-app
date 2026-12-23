@@ -1,10 +1,10 @@
 export type PublicSurface = 'bio' | 'app';
 export type BookingAppTab = 'home' | 'book' | 'mine';
 export type BookingStep = 'services' | 'datetime' | 'confirm' | 'success';
-export type AdminTab = 'agenda' | 'servicos' | 'horarios' | 'config';
+export type AdminTab = 'agenda' | 'servicos' | 'caixa' | 'horarios' | 'config';
 
 const BOOKING_TAB_SET = new Set<BookingAppTab>(['home', 'book', 'mine']);
-const ADMIN_TAB_SET = new Set<AdminTab>(['agenda', 'servicos', 'horarios', 'config']);
+const ADMIN_TAB_SET = new Set<AdminTab>(['agenda', 'servicos', 'caixa', 'horarios', 'config']);
 
 const STEP_TO_PARAM: Record<BookingStep, string | null> = {
   services: null,
