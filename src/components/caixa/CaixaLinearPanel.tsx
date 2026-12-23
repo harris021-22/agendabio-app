@@ -807,30 +807,58 @@ export function CaixaLinearPanel({
           </div>
         </section>
       ) : periodo === 'mes' && monthRelation === 'future' ? (
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="col-span-2 rounded-3xl border border-dashed border-amber-400 bg-amber-50/70 p-4 text-zinc-900 shadow-2xs lg:col-span-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-amber-800">
-              <span>Saldo projetado</span>
-              <CalendarClock className="h-4 w-4 text-amber-600" />
+        <section
+          className={`grid grid-cols-2 gap-3 ${
+            context === 'master' ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          }`}
+        >
+          {context === 'master' && (
+            <div className="col-span-2 rounded-3xl border border-dashed border-amber-400 bg-amber-50/70 p-4 text-zinc-900 shadow-2xs lg:col-span-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-amber-800">
+                <span>Saldo projetado</span>
+                <CalendarClock className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="tabular-nums mt-1.5 text-2xl font-bold leading-tight text-zinc-900">
+                {formatCentavosBRL(saldoFechamentoPeriodoCentavos)}
+              </p>
+              <p className="tabular-nums mt-1 text-[11px] text-amber-900/80">
+                Abertura prevista: <strong>{formatCentavosBRL(saldoAberturaPeriodoCentavos)}</strong>
+              </p>
             </div>
-            <p className="tabular-nums mt-1.5 text-2xl font-bold leading-tight text-zinc-900">
-              {formatCentavosBRL(saldoFechamentoPeriodoCentavos)}
-            </p>
-            <p className="tabular-nums mt-1 text-[11px] text-amber-900/80">
-              Abertura prevista: <strong>{formatCentavosBRL(saldoAberturaPeriodoCentavos)}</strong>
-            </p>
-          </div>
+          )}
 
-          <div className="rounded-3xl border border-dashed border-amber-200 bg-white p-4">
-            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+          <div
+            className={
+              context === 'master'
+                ? 'rounded-3xl border border-dashed border-amber-200 bg-white p-4'
+                : 'col-span-2 rounded-3xl border border-dashed border-amber-400 bg-amber-50/70 p-4 text-zinc-900 shadow-2xs lg:col-span-1'
+            }
+          >
+            <div
+              className={`flex items-center justify-between text-[11px] ${
+                context === 'master'
+                  ? 'font-medium text-zinc-500'
+                  : 'font-semibold text-amber-800'
+              }`}
+            >
               <span>Entradas previstas</span>
               <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
             </div>
-            <p className="tabular-nums mt-1.5 text-xl font-bold text-emerald-700">
+            <p
+              className={`tabular-nums mt-1.5 font-bold text-emerald-700 ${
+                context === 'master' ? 'text-xl' : 'text-2xl leading-tight'
+              }`}
+            >
               {formatCentavosBRL(entradasPrevistas)}
             </p>
-            <p className="mt-1 text-[11px] text-zinc-400">
-              {countEntradasPrevistas} previsões
+            <p
+              className={`mt-1 text-[11px] ${
+                context === 'master' ? 'text-zinc-400' : 'text-amber-900/80'
+              }`}
+            >
+              {countEntradasPrevistas}{' '}
+              {countEntradasPrevistas === 1 ? 'previsão' : 'previsões'}
+              {context === 'estudio' ? ' para cair no mês' : ''}
             </p>
           </div>
 
@@ -847,7 +875,11 @@ export function CaixaLinearPanel({
             </p>
           </div>
 
-          <div className="col-span-2 rounded-3xl border border-dashed border-amber-200 bg-white p-4 lg:col-span-1">
+          <div
+            className={`${
+              context === 'master' ? 'col-span-2 lg:col-span-1' : ''
+            } rounded-3xl border border-dashed border-amber-200 bg-white p-4`}
+          >
             <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
               <span>Resultado previsto</span>
               <TrendingUp className="h-4 w-4 text-amber-600" />
@@ -916,20 +948,37 @@ export function CaixaLinearPanel({
             </p>
           </div>
 
-          <div className="col-span-2 rounded-3xl border border-zinc-200 bg-white p-4 lg:col-span-1">
-            <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
-              <span>Previsto p/ fechar</span>
-              <TrendingUp className="h-4 w-4 text-amber-600" />
+          {context === 'master' ? (
+            <div className="col-span-2 rounded-3xl border border-zinc-200 bg-white p-4 lg:col-span-1">
+              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+                <span>Previsto p/ fechar</span>
+                <TrendingUp className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="tabular-nums mt-1.5 text-xl font-bold text-zinc-900">
+                {formatCentavosBRL(saldoFechamentoPeriodoCentavos)}
+              </p>
+              <p className="tabular-nums mt-1 text-[11px] text-zinc-400">
+                {entradasPrevistas > 0 || saidasPrevistas > 0
+                  ? `A receber ${formatCentavosBRL(entradasPrevistas)} · A pagar ${formatCentavosBRL(saidasPrevistas)}`
+                  : 'Sem previsões pendentes'}
+              </p>
             </div>
-            <p className="tabular-nums mt-1.5 text-xl font-bold text-zinc-900">
-              {formatCentavosBRL(saldoFechamentoPeriodoCentavos)}
-            </p>
-            <p className="tabular-nums mt-1 text-[11px] text-zinc-400">
-              {entradasPrevistas > 0 || saidasPrevistas > 0
-                ? `A receber ${formatCentavosBRL(entradasPrevistas)} · A pagar ${formatCentavosBRL(saidasPrevistas)}`
-                : 'Sem previsões pendentes'}
-            </p>
-          </div>
+          ) : (
+            <div className="col-span-2 rounded-3xl border border-zinc-200 bg-white p-4 lg:col-span-1">
+              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500">
+                <span>Entradas previstas</span>
+                <TrendingUp className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="tabular-nums mt-1.5 text-xl font-bold text-emerald-700">
+                {formatCentavosBRL(entradasPrevistas)}
+              </p>
+              <p className="mt-1 text-[11px] text-zinc-400">
+                {countEntradasPrevistas > 0
+                  ? `${countEntradasPrevistas} a receber no mês`
+                  : 'Sem entradas previstas'}
+              </p>
+            </div>
+          )}
         </section>
       )}
 
